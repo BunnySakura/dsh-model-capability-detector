@@ -129,7 +129,9 @@ You can also pick **Preset for unknown levels** in the settings, so models the s
 
 **After fetch available models, why do context and image support appear but the reasoning switch stays off?** That is not a detection failure. DSH's discovery reply carries only the context window, maximum output and input types, with no reasoning field, so the model page has nothing to fill. The detector writes the levels into the saved provider configuration instead: save the card, or click **Detect again now**, then reopen the model page to see them; whether any level is known still depends on the sources. The settings page repeats this under the reasoning group. Once DSH adds a reasoning field to its discovery reply, an import can carry the levels directly.
 
-**Why did a value change although I never edited it?** When a stronger source appears, a value the plugin wrote earlier from a weaker one is upgraded. Values you typed or edited are never touched. A value matching DSH's starting reasoning template is also preserved: only a matching plugin receipt authorizes an automatic upgrade. Turn off **Upgrade values this plugin wrote** to stop all of this.
+**Why did a value change?** By default, a stronger source can replace a value only if it still matches the plugin’s record for the same endpoint and API protocol. Matching DSH’s initial reasoning template alone is not enough. Disable **Upgrade values this plugin wrote** to stop automatic upgrades.
+
+**Do I need to start over when switching providers?** No. By default, the plugin keeps existing values and fills blanks when the endpoint or protocol changes, or when an older record lacks an endpoint hash. To check a field against the new provider, clear that field and save.
 
 **How do I make it overwrite existing values?** Turn on `overwrite`, or clear the field and save.
 
@@ -144,7 +146,7 @@ You can also pick **Preset for unknown levels** in the settings, so models the s
 - **Public sources:** the models.dev catalog, `openrouter.ai/api/v1/models`, and LiteLLM's `model_prices_and_context_window.json` on GitHub. The OpenRouter and LiteLLM addresses can be replaced with mirrors. Requests carry no credentials or user data, and responses are size-limited.
 - **Update checks:** off by default; when on, only this project's GitHub Releases are contacted.
 - **Local files**, all under `$DSH_HOME`, with no keys, provider addresses or request headers:
-  - `cache/model-capability-detector/` holds the public-source caches and provenance receipts. Receipts decide whether a value was written by the plugin; route and model names in them are hashed.
+  - `cache/model-capability-detector/` holds public-source caches and write receipts. Receipts use hashes to match the route, model, field, endpoint and protocol. They do not store plaintext URLs, headers or API keys.
   - `model-capability-detector/settings.json` holds the values saved on the settings page.
 - **Logging** is entirely off by default. When on, URL credentials, query strings and common credential patterns are redacted. Route and model names can still describe your deployment, so review logs before sharing them.
 

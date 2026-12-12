@@ -5,7 +5,7 @@ import { format } from 'node:util'
 import { loadCatalog, resolveName, toLookup } from './lib/catalog.js'
 import { createDiagnostics, sanitizeMessage } from './lib/diagnostics.js'
 import { configured, listingHeaders, listingUrl, readListing, supportsListing } from './lib/detect.js'
-import { attachDiscovery, createDiscoveryCache, waitWithSignal } from './lib/discovery.js'
+import { attachDiscovery, createDiscoveryCache, targetKey, waitWithSignal } from './lib/discovery.js'
 import { readJsonResponse } from './lib/http.js'
 import { applyAlias } from './lib/names.js'
 import { cleanEfforts, describePresets, presetEfforts } from './lib/presets.js'
@@ -317,12 +317,14 @@ export function apply(ctx, rawConfig) {
     if (current === undefined) return
     const signature = JSON.stringify(current.providers)
     if (lastInspected === signature) return
-    const receiptFor = await waitWithSignal(provenanceStore.load(), signal)
+    const receiptFor = await waitWithSignal(provenanceStore.load(current.providers), signal)
     signal.throwIfAborted()
     const improvable = (providers) => hasBlanks(providers, config.overwrite === true)
       || (config.upgradeWritten !== false && hasUpgradable(providers, receiptFor))
     if (!improvable(current.providers)) { lastInspected = signature; return }
     const detected = new Map()
+    // Share successful listings only within this pass, never across credentials.
+    const listings = new Map()
     let failed = false
     for (const [route, profile] of Object.entries(current.providers)) {
       if (signal.aborted) return
@@ -331,9 +333,11 @@ export function apply(ctx, rawConfig) {
       try {
         const target = await waitWithSignal(targetFor(profile), signal)
         signal.throwIfAborted()
-        const cached = discoveryCache.get(target)
+        const key = targetKey(target)
+        const cached = listings.get(key) ?? discoveryCache.get(target)
         const listing = cached ?? await waitWithSignal(readEndpoint(target, signal), signal)
         signal.throwIfAborted()
+        listings.set(key, listing)
         detected.set(route, new Map(listing.map((entry) => [entry.id, entry])))
         rememberInputs(route, profile, listing)
         note('route-probed', { route, models: listing.length, cached: cached !== undefined })
@@ -348,7 +352,7 @@ export function apply(ctx, rawConfig) {
     if (signal.aborted) return
     if (changes.length === 0 || sameProviders(providers, current.providers)) {
       // Better evidence for an unchanged value only refreshes its receipt.
-      if (provenance.length > 0 && config.dryRun !== true) await provenanceStore.record(provenance)
+      if (provenance.length > 0 && config.dryRun !== true) await provenanceStore.record(provenance, current.providers)
       if (!signal.aborted && !failed) lastInspected = signature
       return
     }
@@ -371,7 +375,7 @@ export function apply(ctx, rawConfig) {
     try {
       await outsideTransaction(() => ctx.settings.update(config.settingsNs, { providers }, current.revision))
       if (signal.aborted) return
-      await provenanceStore.record(provenance)
+      await provenanceStore.record(provenance, current.providers)
       if (signal.aborted) return
       note('pass-written', { changes: changes.length, fallbacks: fallbacks.length, upgrades })
       logger.info('model-capability-detector: detected capabilities:\n%s\n%s', report, viaCatalog)
@@ -454,7 +458,7 @@ export function apply(ctx, rawConfig) {
     const { signal } = owner.controller
     const current = readProfile()
     if (current === undefined) return { ok: false, reason: 'settings-unavailable' }
-    const receiptFor = await provenanceStore.load()
+    const receiptFor = await provenanceStore.load(current.providers)
     if (signal.aborted) return cancelled()
     const blank = Object.values(current.providers).some((profile) => Array.isArray(profile?.models)
       && profile.models.some((model) => typeof model?.id === 'string' && FIELDS.some((field) => !configured(model[field]))))
@@ -547,7 +551,7 @@ export function apply(ctx, rawConfig) {
       return { ok: false, reason: 'refused' }
     }
     // A choice made by hand is the user's: the receipt keeps later passes from replacing it.
-    await provenanceStore.record([{ route, model, field: 'reasoningEfforts', value, source: { kind: 'manual' } }])
+    await provenanceStore.record([{ route, model, field: 'reasoningEfforts', value, source: { kind: 'manual' } }], current.providers)
     if (!signal.aborted) {
       lastInspected = undefined
       note('apply-reasoning', { preset: preset ?? 'custom' })

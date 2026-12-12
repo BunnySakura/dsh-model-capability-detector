@@ -16,7 +16,7 @@ import { test } from 'node:test'
 
 import { apply, DEFAULT_CONFIG } from '../index.js'
 import { presetEfforts } from '../lib/presets.js'
-import { provenanceKey } from '../lib/provenance.js'
+import { endpointScope, provenanceKey } from '../lib/provenance.js'
 
 /** A controllable stand-in for the Host settings row this plugin writes. */
 function createHarness(options = {}) {
@@ -780,7 +780,7 @@ test('rescan runs a pass on demand and reports a disabled plugin', async () => {
 test('a value the plugin wrote from a weak source is upgraded; one you typed is not', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mcd-upgrade-'))
   const stub = stubFetch(listing)
-  const receipt = (value) => ({ value, source: { kind: 'api-hint' }, at: new Date().toISOString() })
+  const receipt = (value) => ({ value, endpoint: endpointScope(chatRoute([], 'openai-responses')), source: { kind: 'api-hint' }, at: new Date().toISOString() })
   try {
     await mkdir(join(home, 'cache', 'model-capability-detector'), { recursive: true })
     await writeFile(join(home, 'cache', 'model-capability-detector', 'provenance.json'), JSON.stringify({
@@ -799,13 +799,58 @@ test('a value the plugin wrote from a weak source is upgraded; one you typed is 
   } finally { stub.restore(); await rm(home, { recursive: true, force: true }) }
 })
 
+test('one listing per matching connection fills distinct models in a pass', async () => {
+  const stub = stubFetch(listing)
+  try {
+    const providers = {
+      first: chatRoute([{ id: 'alpha' }]),
+      second: chatRoute([{ id: 'beta' }]),
+      other: { ...chatRoute([{ id: 'alpha' }]), headers: { 'X-Group': 'other' } },
+    }
+    const { ctx, state } = createHarness({ providers })
+    apply(ctx, { startupDelayMs: 0, debounceMs: 0, catalogFallback: false })
+    await settle()
+    assert.equal(stub.calls.length, 2)
+    assert.equal(state.providers.first.models[0].contextWindow, 200000)
+    assert.equal(state.providers.second.models[0].contextWindow, 400000)
+    assert.equal(state.providers.other.models[0].contextWindow, 200000)
+  } finally { stub.restore() }
+})
+
+test('old endpoint, changed protocol and legacy receipts protect existing values but allow filling blanks', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mcd-scope-'))
+  const stub = stubFetch(listing)
+  try {
+    const directory = join(home, 'cache', 'model-capability-detector')
+    await mkdir(directory, { recursive: true })
+    const receipts = {}
+    const providers = {}
+    for (const [route, endpoint] of Object.entries({
+      legacy: undefined,
+      moved: endpointScope({ baseURL: 'https://other.test/v1' }),
+      changed: endpointScope(chatRoute([], 'openai-responses')),
+    })) {
+      receipts[provenanceKey(route, 'alpha', 'contextWindow')] = { value: 64000, endpoint, source: { kind: 'api-hint' } }
+      providers[route] = chatRoute([{ id: 'alpha', contextWindow: 64000 }])
+    }
+    await writeFile(join(directory, 'provenance.json'), JSON.stringify({ version: 1, receipts }))
+    const { ctx, state } = createHarness({ homePath: home, providers })
+    apply(ctx, { startupDelayMs: 0, debounceMs: 0, catalogFallback: false })
+    await settle()
+    for (const { models } of Object.values(state.providers)) {
+      assert.equal(models[0].contextWindow, 64000)
+      assert.equal(models[0].maxTokens, 32000)
+    }
+  } finally { stub.restore(); await rm(home, { recursive: true, force: true }) }
+})
+
 test('turning upgrades off leaves earlier values alone', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mcd-noupgrade-'))
   const stub = stubFetch(listing)
   try {
     await mkdir(join(home, 'cache', 'model-capability-detector'), { recursive: true })
     await writeFile(join(home, 'cache', 'model-capability-detector', 'provenance.json'), JSON.stringify({
-      version: 1, receipts: { [provenanceKey('example-route', 'alpha', 'contextWindow')]: { value: 1000, source: { kind: 'api-hint' }, at: new Date().toISOString() } },
+      version: 1, receipts: { [provenanceKey('example-route', 'alpha', 'contextWindow')]: { value: 1000, endpoint: endpointScope(chatRoute([], 'openai-responses')), source: { kind: 'api-hint' }, at: new Date().toISOString() } },
     }))
     const providers = { 'example-route': { baseURL: 'https://gateway.test/v1', api: 'openai-responses', apiKeyEnv: 'TEST_API_KEY', models: [{ id: 'alpha', contextWindow: 1000 }] } }
     const { ctx, state } = createHarness({ homePath: home, providers })
