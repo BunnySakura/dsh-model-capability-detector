@@ -825,9 +825,12 @@ test('one listing per matching connection fills distinct models in a pass', asyn
       second: chatRoute([{ id: 'beta' }]),
       other: { ...chatRoute([{ id: 'alpha' }]), headers: { 'X-Group': 'other' } },
     }
-    const { ctx, state } = createHarness({ providers })
-    apply(ctx, { startupDelayMs: 0, debounceMs: 0, catalogFallback: false })
-    await settle()
+    const routes = new Map()
+    const { ctx, state, cleanups } = createHarness({ routes, providers })
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 0, catalogFallback: false })
+    try {
+      assert.equal((await (await call(routes, { action: 'rescan' })).json()).ok, true)
+    } finally { cleanups.forEach((fn) => fn()) }
     assert.equal(stub.calls.length, 2)
     assert.equal(state.providers.first.models[0].contextWindow, 200000)
     assert.equal(state.providers.second.models[0].contextWindow, 400000)
@@ -852,9 +855,12 @@ test('old endpoint, changed protocol and legacy receipts protect existing values
       providers[route] = chatRoute([{ id: 'alpha', contextWindow: 64000 }])
     }
     await writeFile(join(directory, 'provenance.json'), JSON.stringify({ version: 1, receipts }))
-    const { ctx, state } = createHarness({ homePath: home, providers })
-    apply(ctx, { startupDelayMs: 0, debounceMs: 0, catalogFallback: false })
-    await settle()
+    const routes = new Map()
+    const { ctx, state, cleanups } = createHarness({ routes, homePath: home, providers })
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 0, catalogFallback: false })
+    try {
+      assert.equal((await (await call(routes, { action: 'rescan' })).json()).ok, true)
+    } finally { cleanups.forEach((fn) => fn()) }
     for (const { models } of Object.values(state.providers)) {
       assert.equal(models[0].contextWindow, 64000)
       assert.equal(models[0].maxTokens, 32000)
