@@ -761,6 +761,24 @@ test('a retired catalog reply cannot surface in the new generation or clear its 
   }
 })
 
+test('manual rescan bypasses a stale discovery listing and fills newly available limits', async () => {
+  const routes = new Map()
+  const llm = { discoverModels: async () => [], listConfigurableProviders: () => [] }
+  const { ctx, state, cleanups } = createHarness({ routes, llm })
+  const body = { data: [{ id: 'alpha' }] }
+  const stub = stubFetch(body)
+  try {
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 0, catalogFallback: false })
+    await llm.discoverModels('llm-pi-ai', {
+      provider: 'example-route', baseURL: 'https://gateway.test/v1', api: 'openai-responses',
+    })
+    body.data = listing.data
+    await call(routes, { action: 'rescan' })
+    assert.equal(stub.calls.length, 2)
+    assert.equal(state.providers['example-route'].models[0].contextWindow, 200000)
+  } finally { cleanups.forEach((fn) => fn()); stub.restore() }
+})
+
 test('rescan runs a pass on demand and reports a disabled plugin', async () => {
   const stub = stubFetch(listing)
   const routes = new Map()

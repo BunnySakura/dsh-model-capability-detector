@@ -85,7 +85,7 @@ npm pack --dry-run --json | node scripts/check-pack.mjs
 1. 更新 `package.json` 的 `version`，在 `CHANGELOG.md` 写入该版本条目。
 2. 跑完整测试和 `node scripts/privacy-scan.mjs`，用 `npm pack --dry-run --json | node scripts/check-pack.mjs` 检查包清单。
 3. 提交，再按上节写附注标签。
-4. 先推送提交，等 CI 通过。再推送标签，建 Release，说明框留空。压缩包不是必需的：安装目标直接指向 git 标签，不读取 Release 附件。
+4. 先推送提交，等 CI 通过。再推送附注标签。Release 工作流会核对包版本及该提交的主分支 CI 结果，使用标签注释创建正式版。确认插件「检查更新」能识别该版本。压缩包不是必需的：安装目标直接指向 git 标签，不读取 Release 附件。
 
 ## 公开仓库的隐私检查
 

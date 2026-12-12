@@ -1,0 +1,22 @@
+name: Release
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish a tested stable tag using its annotation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          tag="$GITHUB_REF_NAME"
+          test "$(gh api "repos/$repo/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)" = "$tag"
+          gh run list -R "$repo" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[0].conclusion' | grep -qx success
+          gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes-from-tag

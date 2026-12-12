@@ -316,7 +316,8 @@ export function apply(ctx, rawConfig) {
     const current = readProfile()
     if (current === undefined) return
     const signature = JSON.stringify(current.providers)
-    if (lastInspected === signature) return
+    if (reason === 'manual-rescan') discoveryCache.clear()
+    else if (lastInspected === signature) return
     const receiptFor = await waitWithSignal(provenanceStore.load(current.providers), signal)
     signal.throwIfAborted()
     const improvable = (providers) => hasBlanks(providers, config.overwrite === true)
@@ -388,7 +389,7 @@ export function apply(ctx, rawConfig) {
   }
   const pump = (reason) => {
     if (disposed || config.enabled === false) return Promise.resolve()
-    queuedReason = reason
+    if (queuedReason !== 'manual-rescan') queuedReason = reason
     if (pumpPending !== undefined) return pumpPending
     pumpPending = Promise.resolve().then(async () => {
       try {
@@ -519,7 +520,6 @@ export function apply(ctx, rawConfig) {
   const rescan = async () => {
     if (disposed || config.enabled === false) return { ok: false, reason: 'disabled' }
     const { signal } = generation.controller
-    lastInspected = undefined
     try { await outsideTransaction(() => pump('manual-rescan')) } catch { return signal.aborted ? cancelled() : { ok: false, reason: 'failed' } }
     return signal.aborted ? cancelled() : { ok: true }
   }

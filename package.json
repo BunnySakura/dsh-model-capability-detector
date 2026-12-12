@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-capability-detector",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
   "description": "自动补全 DSH 模型的上下文、输出、识图与推理参数。 Auto-fill DSH model context, output, vision and reasoning settings.",
   "keywords": [
