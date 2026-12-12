@@ -2,6 +2,9 @@ name: Release
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
   actions: read
@@ -11,12 +14,32 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Publish a tested stable tag using its annotation
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the existing annotated release tag
+        run: |
+          tag=$(jq -r .version package.json)
+          [[ "$tag" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then exit 0; fi
+          sha=$(git rev-parse "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          test "$(git show "$sha:package.json" | jq -r .version)" = "$tag"
+          test "$(git cat-file -t "refs/tags/$tag")" = tag
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "COMMIT=$sha" >> "$GITHUB_ENV"
+      - name: Require successful main CI for the tagged commit
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          repo="$GITHUB_REPOSITORY"
-          tag="$GITHUB_REF_NAME"
-          test "$(gh api "repos/$repo/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)" = "$tag"
-          gh run list -R "$repo" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[0].conclusion' | grep -qx success
-          gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes-from-tag
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$COMMIT" | jq -e '.workflow_runs[0].conclusion == "success"'
+      - name: Publish annotated notes once
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          git for-each-ref --format='%(contents)' "refs/tags/$TAG" | gh release create "$TAG" --verify-tag --title "$TAG" --notes-file -
