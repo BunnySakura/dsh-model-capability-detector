@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const INSTALL_SPEC = /^git\+https:\/\/github\.com\/BunnySakura\/dsh-model-capability-detector\.git#v?\d+\.\d+\.\d+$/
     const FIELD_GROUPS = [
       { id: 'detection', fields: ['enabled', 'settingsNs', 'discoveryTrigger', 'timeoutMs', 'debounceMs', 'startupDelayMs', 'maxResponseBytes'] },
-      { id: 'fallback', fields: ['catalogFallback', 'catalogUrl', 'catalogTimeoutMs', 'catalogMaxBytes', 'catalogTtlMs', 'catalogNumbers', 'catalogNumericStrategy', 'thirdPartySources', 'openrouterUrl', 'litellmUrl', 'upgradeWritten', 'modelAliases', 'overwrite', 'dryRun'] },
+      { id: 'fallback', fields: ['catalogFallback', 'catalogUrl', 'catalogTimeoutMs', 'catalogMaxBytes', 'catalogTtlMs', 'catalogNumbers', 'catalogNumericStrategy', 'thirdPartySources', 'openrouterUrl', 'litellmUrl', 'upgradeWritten', 'modelAliases', 'routeModelAliases', 'overwrite', 'dryRun'] },
       { id: 'reasoning', fields: ['reasoningPreset', 'probeEnabled'] },
       { id: 'diagnostics', fields: ['logging', 'logFile'] },
     ]
@@ -52,18 +52,22 @@ window.__ModuleLoader__.load({
         overwriteLabel: 'Overwrite existing values', overwriteHint: 'Replace configured model fields with newly detected values.',
         dryRunLabel: 'Preview without saving', dryRunHint: 'Calculate changes but do not write provider settings.',
         loggingLabel: 'Enable Host logs', loggingHint: 'Write sanitized diagnostic messages to the DSH logger.',
-        logFileLabel: 'Diagnostic log file', logFileHint: 'Optional path inside DSH home (for example logs/detector.log). A non-empty path also enables Host logging.',
+        logFileLabel: 'Diagnostic log file', logFileHint: 'Optional .log path inside DSH home (for example logs/detector.log). A non-empty path also enables Host logging.',
         updateCheckOnStartupLabel: 'Check for updates at startup', updateCheckOnStartupHint: 'Check the latest stable version shortly after startup. Off by default.',
         thirdPartySourcesLabel: 'Use third-party sources', thirdPartySourcesHint: 'When original records have no value, use OpenRouter, LiteLLM and models.dev, but only values at least two of them agree on.',
         openrouterUrlLabel: 'OpenRouter model list URL', openrouterUrlHint: 'Public model list (http or https, no credentials). Point it at a mirror if the default is unreachable.',
         litellmUrlLabel: 'LiteLLM model table URL', litellmUrlHint: 'Public model_prices_and_context_window.json (http or https, no credentials). Point it at a mirror if the default is unreachable.',
-        upgradeWrittenLabel: 'Upgrade values this plugin wrote', upgradeWrittenHint: 'Replace a value the plugin filled from a weaker source once a stronger one appears. Also replaces the starting reasoning levels that the DSH model page writes, when real levels are known. Anything else you typed is never changed.',
+        upgradeWrittenLabel: 'Upgrade values this plugin wrote', upgradeWrittenHint: 'Replace a value the plugin filled from a weaker source once a stronger one appears. Requires a matching plugin receipt; existing values without a receipt, including template-shaped reasoning levels, are preserved.',
         modelAliasesLabel: 'Model name aliases', modelAliasesHint: 'One per line: channel name = standard model name (for example my-gateway-gpt = gpt-4o). Used when looking up original and third-party records.',
-        report: 'Detection report', reportLoad: 'Show report', reportLoading: 'Loading…', reportEmpty: 'No providers with models are configured.', reportFailed: 'Could not build the report.', reportNote: 'Built from your saved providers and the public sources. No channel is contacted and no address or key is shown.',
-        rescan: 'Detect again now', rescanning: 'Detecting…', rescanDone: 'Detection finished. Show the report again to see the result.', rescanFailed: 'Detection did not run (the plugin may be disabled).',
+        routeModelAliasesLabel: 'Aliases for one channel', routeModelAliasesHint: 'One per line: route | model = canonical model. Route is case-sensitive; model names are case-insensitive. Overrides global aliases for that route; request IDs stay unchanged.',
+        aliasesPending: 'Alias changes are not saved. Look-up and detection use saved settings; save first to include these edits.', aliasInvalid: 'Invalid alias lines: ', lookupRoute: 'Channel ID (optional)', lookupRouteHint: 'Uses saved aliases. Enter a channel ID to include its aliases; leave blank for global aliases only. Save edited aliases before looking up. No channel request is sent.',
+        'scopechannel-declared': 'Declared by channel; not measured', 'scopemodel-spec': 'Model specification; channel unconfirmed', scopeunconfirmed: 'Unconfirmed for channel',
+        inputLimit: 'Separate input limit', 'warningoutput-exceeds-context': 'Maximum output exceeds the context window. Review these limits before use.',
+        report: 'Detection report', reportLoad: 'Show report', reportLoading: 'Loading…', reportEmpty: 'No providers with models are configured.', reportFailed: 'Could not build the report.', reportNote: 'The report and look-up use saved providers and public sources without contacting a channel. Detect again now requests channel model lists. No address or key is shown.',
+        rescan: 'Detect again now', rescanning: 'Detecting…', rescanDone: 'Detection finished. The report has been refreshed.', rescanReportFailed: 'Detection finished, but the report could not be refreshed. Use Show report to retry.', rescanFailed: 'Detection did not run (the plugin may be disabled).',
         lookup: 'Look up a model name', lookupPlaceholder: 'Model name as the channel lists it', lookupRun: 'Look up', lookupFailed: 'Look-up failed.', matched: 'Matched', unmatched: 'No original record', aliased: 'via alias', votes: 'Third-party sources',
         fieldcontextWindow: 'Context window', fieldmaxTokens: 'Max output', fieldinput: 'Input', fieldreasoningEfforts: 'Reasoning', stateEmpty: 'Empty',
-        tierapi: 'Channel API', tierofficial: 'Original provider', tiersibling: 'Same-line snapshots', 'tierthird-party': 'Third-party consensus', tierhint: 'API hint', tierlegacy: 'Legacy catalog', tiermanual: 'Set by you', tierpreset: 'Preset (a guess)', tiertemplate: 'DSH starting template (replaced by real levels when known)',
+        tierapi: 'Channel API', tierofficial: 'Original provider', tiersibling: 'Same-line snapshots', 'tierthird-party': 'Third-party consensus', tierhint: 'API hint', tierlegacy: 'Legacy catalog', tiermanual: 'Set by you', tierpreset: 'Preset (a guess)',
         reasoning: 'Reasoning levels',
         staleHost: 'The running plugin does not know these options yet, so they are hidden. Reload the plugin or restart DSH to load the new version: ',
         reasoningPresetLabel: 'Preset for unknown levels', reasoningPresetHint: 'When the sources agree a model reasons but name no level, fill this preset. It is a guess about what your channel accepts; any real source replaces it later. Off by default.',
@@ -109,18 +113,22 @@ window.__ModuleLoader__.load({
         overwriteLabel: '覆盖已有值', overwriteHint: '使用新检测结果替换已配置的模型字段。',
         dryRunLabel: '仅预览不保存', dryRunHint: '计算改动但不写入渠道配置。',
         loggingLabel: '启用 Host 日志', loggingHint: '向 DSH logger 输出已脱敏诊断信息。',
-        logFileLabel: '诊断日志文件', logFileHint: '可选，DSH 主目录内的路径（如 logs/detector.log）。非空时也会启用 Host 日志。',
+        logFileLabel: '诊断日志文件', logFileHint: '可选，DSH 主目录内以 .log 结尾的路径（如 logs/detector.log）。非空时也会启用 Host 日志。',
         updateCheckOnStartupLabel: '启动时检查更新', updateCheckOnStartupHint: '启动后不久检查最新稳定版，默认关闭。',
         thirdPartySourcesLabel: '使用第三方来源', thirdPartySourcesHint: '原厂记录没有值时，参考 OpenRouter、LiteLLM 和 models.dev，且只采用至少两家一致的值。',
         openrouterUrlLabel: 'OpenRouter 模型列表 URL', openrouterUrlHint: '公开模型列表（http 或 https，不含凭据）。默认地址访问不了时，改成镜像地址。',
         litellmUrlLabel: 'LiteLLM 模型表 URL', litellmUrlHint: '公开的 model_prices_and_context_window.json（http 或 https，不含凭据）。默认地址访问不了时，改成镜像地址。',
-        upgradeWrittenLabel: '升级插件写入的值', upgradeWrittenHint: '插件曾用较弱来源填写的值，出现更强来源时自动替换。DSH 模型页打开推理开关时写入的默认等级，在查到真实等级后也会被替换。其他你手填的值永不改动。',
+        upgradeWrittenLabel: '升级插件写入的值', upgradeWrittenHint: '插件曾用较弱来源填写的值，出现更强来源时自动替换。必须有匹配的插件写入回执。没有回执的已有值一律保留，包括形似默认模板的推理等级。',
         modelAliasesLabel: '模型名别名', modelAliasesHint: '每行一条：渠道里的名字 = 标准模型名（例如 my-gateway-gpt = gpt-4o）。查询原厂和第三方记录时使用。',
-        report: '检测报告', reportLoad: '查看报告', reportLoading: '加载中…', reportEmpty: '没有配置带模型的渠道。', reportFailed: '无法生成报告。', reportNote: '依据已保存的渠道和公开来源生成，不会联系渠道，也不显示地址或密钥。',
-        rescan: '立即重新检测', rescanning: '检测中…', rescanDone: '检测完成。再次点击“查看报告”可看到结果。', rescanFailed: '检测没有运行（插件可能已关闭）。',
+        routeModelAliasesLabel: '指定渠道的模型别名', routeModelAliasesHint: '每行：渠道 ID | 模型名 = 标准模型名。渠道 ID 区分大小写，模型名不区分大小写；优先于全局别名，不修改实际请求 ID。',
+        aliasesPending: '别名修改尚未保存。试查和重新检测使用已保存的设置；请先保存以应用本次修改。', aliasInvalid: '以下行的别名格式无效：', lookupRoute: '渠道 ID（可选）', lookupRouteHint: '使用已保存的别名。填写渠道 ID 以应用该渠道的别名，留空只用全局别名；修改别名后请先保存再查询。不会向渠道发送请求。',
+        'scopechannel-declared': '渠道声明，未经实测', 'scopemodel-spec': '模型规格，渠道未确认', scopeunconfirmed: '渠道未确认',
+        inputLimit: '独立输入上限', 'warningoutput-exceeds-context': '最大输出超过上下文窗口，请在使用前核对这些限制。',
+        report: '检测报告', reportLoad: '查看报告', reportLoading: '加载中…', reportEmpty: '没有配置带模型的渠道。', reportFailed: '无法生成报告。', reportNote: '报告和试查只读取已保存配置与公开来源，不联系渠道；“立即重新检测”会请求渠道模型列表。均不显示地址或密钥。',
+        rescan: '立即重新检测', rescanning: '检测中…', rescanDone: '检测完成，报告已自动刷新。', rescanReportFailed: '检测已完成，但报告刷新失败。请点击“查看报告”重试。', rescanFailed: '检测没有运行（插件可能已关闭）。',
         lookup: '试查模型名', lookupPlaceholder: '渠道里列出的模型名', lookupRun: '查询', lookupFailed: '查询失败。', matched: '已匹配', unmatched: '没有原厂记录', aliased: '经别名', votes: '第三方来源',
         fieldcontextWindow: '上下文窗口', fieldmaxTokens: '最大输出', fieldinput: '输入', fieldreasoningEfforts: '推理', stateEmpty: '空',
-        tierapi: '渠道 API', tierofficial: '原厂', tiersibling: '同系快照推断', 'tierthird-party': '第三方一致', tierhint: 'API 参考值', tierlegacy: '旧版目录', tiermanual: '你手动设置', tierpreset: '预设（猜测值）', tiertemplate: 'DSH 默认模板（查到真实等级后会替换）',
+        tierapi: '渠道 API', tierofficial: '原厂', tiersibling: '同系快照推断', 'tierthird-party': '第三方一致', tierhint: 'API 参考值', tierlegacy: '旧版目录', tiermanual: '你手动设置', tierpreset: '预设（猜测值）',
         reasoning: '推理等级',
         staleHost: '正在运行的插件还不认识这些选项，已先隐藏。请重载插件或重启 DSH 以加载新版本：',
         reasoningPresetLabel: '等级未知时套用的预设', reasoningPresetHint: '来源一致认为模型会推理、却没给出任何等级时，填入这套预设。它只是对渠道可接受取值的猜测，之后出现真实来源会自动替换。默认关闭。',
@@ -188,10 +196,12 @@ window.__ModuleLoader__.load({
           const [installing, setInstalling] = React.useState(false)
           const [installMessage, setInstallMessage] = React.useState('')
           const [aliasText, setAliasText] = React.useState(null)
+          const [routeAliasText, setRouteAliasText] = React.useState(null)
           const [report, setReport] = React.useState(null)
           const [reportBusy, setReportBusy] = React.useState(false)
           const [rescanState, setRescanState] = React.useState('')
           const [lookupName, setLookupName] = React.useState('')
+          const [lookupRoute, setLookupRoute] = React.useState('')
           const [lookupResult, setLookupResult] = React.useState(null)
           const [rows, setRows] = React.useState({})
           const mounted = React.useRef(true)
@@ -237,10 +247,10 @@ window.__ModuleLoader__.load({
           const resetAll = () => {
             setDraft({})
             setResets(Object.fromEntries(saved.map((key) => [key, true])))
-            setAliasText(null)
+            setAliasText(null); setRouteAliasText(null)
             setMessage('resetStaged')
           }
-          const discard = () => { setDraft({}); setResets({}); setAliasText(null); setMessage('') }
+          const discard = () => { setDraft({}); setResets({}); setAliasText(null); setRouteAliasText(null); setMessage('') }
           const valid = (key, value) => {
             const meta = state.fields?.[key]
             if (meta?.type === 'integer') return Number.isSafeInteger(value) && value >= meta.min && value <= meta.max
@@ -248,7 +258,7 @@ window.__ModuleLoader__.load({
             return true
           }
           const save = async () => {
-            if (!changed || !editing || busy) return
+            if (!changed || !editing || busy || invalidAliases) return
             for (const key of Object.keys(draft)) if (!valid(key, draft[key])) { setMessage('invalid'); return }
             setBusy(true)
             let outcome
@@ -256,10 +266,10 @@ window.__ModuleLoader__.load({
             if (!alive || !mounted.current) return
             setBusy(false)
             if (outcome.status === 200 && outcome.body.ok) {
-              setState({ phase: 'ready', ...outcome.body }); setDraft({}); setResets({}); setAliasText(null); setMessage('saved'); return
+              setState({ phase: 'ready', ...outcome.body }); setDraft({}); setResets({}); setAliasText(null); setRouteAliasText(null); setMessage('saved'); return
             }
             if (outcome.status === 409 && outcome.body.revision) {
-              setState({ phase: 'ready', ...outcome.body }); setDraft({}); setResets({}); setAliasText(null); setMessage('conflict'); return
+              setState({ phase: 'ready', ...outcome.body }); setDraft({}); setResets({}); setAliasText(null); setRouteAliasText(null); setMessage('conflict'); return
             }
             setMessage(outcome.status === 400 ? 'refused' : 'saveFailed')
             if (outcome.body.errors) setMessage(`refused:${outcome.body.errors.join(', ')}`)
@@ -297,20 +307,25 @@ window.__ModuleLoader__.load({
             try {
               const { body } = await request(DETECTOR_URL)
               if (alive && mounted.current) setReport(body.ok ? body : { failed: true })
-            } catch { if (alive && mounted.current) setReport({ failed: true }) }
+              return body.ok === true
+            } catch { if (alive && mounted.current) setReport({ failed: true }); return false }
             finally { if (alive && mounted.current) setReportBusy(false) }
           }
           const rescan = async () => {
             setRescanState('rescanning')
             try {
               const { body } = await request(DETECTOR_URL, { action: 'rescan' })
-              if (alive && mounted.current) setRescanState(body.ok ? 'rescanDone' : 'rescanFailed')
+              if (alive && mounted.current) {
+                if (!body.ok) { setRescanState('rescanFailed'); return }
+                const refreshed = await loadReport()
+                if (alive && mounted.current) setRescanState(refreshed ? 'rescanDone' : 'rescanReportFailed')
+              }
             } catch { if (alive && mounted.current) setRescanState('rescanFailed') }
           }
           const runLookup = async () => {
             if (!lookupName.trim()) return
             try {
-              const { body } = await request(DETECTOR_URL, { action: 'lookup', model: lookupName })
+              const { body } = await request(DETECTOR_URL, { action: 'lookup', model: lookupName, ...(lookupRoute.trim() ? { route: lookupRoute.trim() } : {}) })
               if (alive && mounted.current) setLookupResult(body.ok ? body : { failed: true })
             } catch { if (alive && mounted.current) setLookupResult({ failed: true }) }
           }
@@ -362,28 +377,48 @@ window.__ModuleLoader__.load({
               probeView(route.route, model.id, row.probe, row.busy))
           }
           const aliasLines = (aliases) => Object.entries(aliases ?? {}).map(([from, to]) => `${from} = ${to}`).join('\n')
-          const parseAliases = (text) => {
-            const result = {}
-            for (const line of text.split(/\r?\n/)) {
-              const at = line.indexOf('=')
-              if (at < 0) continue
-              const from = line.slice(0, at).trim(); const to = line.slice(at + 1).trim()
-              if (from && to) result[from] = to
-            }
-            return result
+          const routeAliasLines = (aliases) => Object.entries(aliases ?? {}).flatMap(([route, models]) => Object.entries(models ?? {}).map(([from, to]) => `${route} | ${from} = ${to}`)).join('\n')
+          const parseAliases = (text, scoped = false) => {
+            const result = {}, errors = [], seen = new Set()
+            text.split(/\r?\n/).forEach((line, index) => {
+              if (!line.trim()) return
+              const parts = line.split('=')
+              const left = parts[0]?.trim(), to = parts[1]?.trim()
+              const names = scoped ? left?.split('|').map((part) => part.trim()) : [left]
+              const route = scoped ? names?.[0] : undefined
+              const from = names?.[scoped ? 1 : 0]?.toLowerCase()
+              const identity = JSON.stringify([route, from])
+              if (parts.length !== 2 || !from || !to || (scoped && (names.length !== 2 || !route)) || (!scoped && left.includes('|'))
+                || /[\u0000-\u001f]/.test(line) || seen.has(identity)) { errors.push(index + 1); return }
+              seen.add(identity)
+              if (scoped) {
+                if (!own(result, route)) Object.defineProperty(result, route, { value: {}, enumerable: true })
+                Object.defineProperty(result[route], from, { value: to, enumerable: true })
+              } else Object.defineProperty(result, from, { value: to, enumerable: true })
+            })
+            return { value: result, errors }
           }
+          const aliasErrors = {
+            modelAliases: aliasText === null ? [] : parseAliases(aliasText).errors,
+            routeModelAliases: routeAliasText === null ? [] : parseAliases(routeAliasText, true).errors,
+          }
+          const invalidAliases = Object.values(aliasErrors).some((errors) => errors.length > 0)
           const word = (key, fallback) => { const text = t(key); return text === key ? fallback ?? key : text }
           const cell = (info) => {
             if (info.state === 'empty') return `${t('stateEmpty')} · ${word(`reason${info.reason}`, info.reason ?? '')}`
             const value = Array.isArray(info.value) ? info.value.join('+') : typeof info.value === 'object' && info.value !== null ? Object.keys(info.value).join('/') : info.value === false ? t('off') : String(info.value)
             const tier = info.tier ? word(`tier${info.tier}`, info.tier) : ''
-            return `${value}${tier ? ` · ${tier}` : ''}${info.match === 'family' || info.match === 'sibling' ? ' ≈' : ''}`
+            const scope = info.scope ? word(`scope${info.scope}`, info.scope) : info.tier === 'api' ? t('scopechannel-declared') : ''
+            return `${value}${tier ? ` · ${tier}` : ''}${scope ? ` · ${scope}` : ''}${info.match === 'family' || info.match === 'sibling' ? ' ≈' : ''}`
           }
           const describe = (code) => {
             const [key, detail] = [code.split(':')[0], code.includes(':') ? code.slice(code.indexOf(':') + 1) : '']
             return detail ? `${t(key === 'refused' ? 'refused' : key)}${detail}` : t(key)
           }
 
+          const modelNotes = (model) => h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } },
+            model.inputLimit !== undefined ? h('div', {}, `${t('inputLimit')}: ${model.inputLimit} · ${word(`scope${model.inputScope ?? 'unconfirmed'}`, model.inputScope ?? 'unconfirmed')}`) : null,
+            ...(model.warnings ?? []).map((warning) => h('div', { key: warning, role: 'alert' }, word(`warning${warning}`, warning))))
           const levelsOf = (preset) => (preset?.levels ?? []).filter((level) => level !== 'off').join('/')
           const optionLabel = (key, id) => {
             if (key === 'reasoningPreset') return id === 'none' ? t('presetNone') : `${id} · ${levelsOf(state.presets?.[id])}`
@@ -406,7 +441,20 @@ window.__ModuleLoader__.load({
             const meta = state.fields?.[key]
             if (meta?.type === 'boolean') return toggleControl(key)
             if (meta?.type === 'enum') return selectControl(key, meta)
-            if (meta?.type === 'aliases') return fieldFrame(key, h('textarea', { 'data-config-key': key, rows: 4, value: aliasText ?? aliasLines(shown[key]), disabled: !editing || busy, style: { ...inputStyle, fontFamily: 'monospace' }, 'aria-label': t(`${key}Label`), onChange: (event) => { setAliasText(event.currentTarget.value); edit(key, parseAliases(event.currentTarget.value)) } }))
+            if (meta?.type === 'aliases' || meta?.type === 'route-aliases') {
+              const scoped = meta.type === 'route-aliases'
+              const errors = aliasErrors[key] ?? []
+              return fieldFrame(key, h('div', {}, h('textarea', {
+                'data-config-key': key, rows: 4, value: (scoped ? routeAliasText : aliasText) ?? (scoped ? routeAliasLines(shown[key]) : aliasLines(shown[key])),
+                disabled: !editing || busy, style: { ...inputStyle, fontFamily: 'monospace' }, 'aria-label': t(`${key}Label`),
+                'aria-invalid': errors.length > 0, 'aria-describedby': errors.length ? `${key}-error` : undefined,
+                onChange: (event) => {
+                  const text = event.currentTarget.value
+                  if (scoped) setRouteAliasText(text); else setAliasText(text)
+                  edit(key, parseAliases(text, scoped).value)
+                },
+              }), errors.length ? h('div', { id: `${key}-error`, role: 'alert', style: { fontSize: 12 } }, `${t('aliasInvalid')}${errors.join(', ')}`) : null))
+            }
             if (meta?.type === 'integer') return textControl(key, 'number', meta)
             return textControl(key, meta?.type === 'url' ? 'url' : 'text', meta)
           }
@@ -424,6 +472,7 @@ window.__ModuleLoader__.load({
               group.id === 'reasoning' ? h('p', { 'data-discovery-reasoning-note': 'true', style: { margin: '8px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('discoveryReasoningNote')) : null)) : []),
             h('section', { style: { marginTop: 24, paddingTop: 16, borderTop: '1px solid var(--dsw-alias-border-l2)' } },
               h('h4', { style: { margin: '0 0 8px', fontSize: 14 } }, t('report')),
+               touched.some((key) => key === 'modelAliases' || key === 'routeModelAliases') ? h('p', { role: 'status' }, t('aliasesPending')) : null,
               h('p', { style: { margin: '0 0 8px', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('reportNote')),
               h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
                 h('button', { type: 'button', disabled: reportBusy, onClick: loadReport, style: secondaryButton }, t(reportBusy ? 'reportLoading' : 'reportLoad')),
@@ -436,17 +485,21 @@ window.__ModuleLoader__.load({
                 ...route.models.map((model) => h('div', { key: model.id, style: { padding: '6px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
                   h('div', {}, model.id, model.matched === true || typeof model.matched === 'string' ? ` · ${t('matched')}` : model.matched === false ? ` · ${t('unmatched')}` : ''),
                   ...FIELD_NAMES.map((field) => h('div', { key: field, style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, `${t(`field${field}`)}: ${cell(model.fields[field])}`)),
-                  reasoningTools(route, model, model.fields.reasoningEfforts))))) : []),
+                  modelNotes(model),
+                   reasoningTools(route, model, model.fields.reasoningEfforts))))) : []),
               h('div', { style: { marginTop: 12 } },
                 h('div', { style: { fontWeight: 500, marginBottom: 6 } }, t('lookup')),
-                h('div', { style: { display: 'flex', gap: 8 } },
-                  h('input', { type: 'text', value: lookupName, placeholder: t('lookupPlaceholder'), 'aria-label': t('lookup'), style: inputStyle, onChange: (event) => setLookupName(event.currentTarget.value) }),
+                 h('p', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t('lookupRouteHint')),
+                h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                  h('input', { type: 'text', value: lookupRoute, placeholder: t('lookupRoute'), 'aria-label': t('lookupRoute'), style: { ...inputStyle, flex: '1 1 220px', width: 'auto' }, onChange: (event) => setLookupRoute(event.currentTarget.value) }),
+                   h('input', { type: 'text', value: lookupName, placeholder: t('lookupPlaceholder'), 'aria-label': t('lookup'), style: { ...inputStyle, flex: '1 1 220px', width: 'auto' }, onChange: (event) => setLookupName(event.currentTarget.value) }),
                   h('button', { type: 'button', onClick: runLookup, style: secondaryButton }, t('lookupRun'))),
                 lookupResult?.failed ? h('p', { role: 'alert' }, t('lookupFailed')) : null,
                 lookupResult && !lookupResult.failed ? h('div', { style: { marginTop: 8 } },
                   h('div', {}, `${lookupResult.model} · ${lookupResult.status === 'resolved' ? t('matched') : word(`reason${lookupResult.status}`, lookupResult.status)}${lookupResult.aliased ? ` · ${t('aliased')}` : ''}`),
                   ...FIELD_NAMES.map((field) => h('div', { key: field, style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, `${t(`field${field}`)}: ${cell(lookupResult.fields[field])}`)),
-                  Object.keys(lookupResult.votes ?? {}).length > 0 ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, `${t('votes')}: ${Object.entries(lookupResult.votes).map(([name, vote]) => `${name} ${vote.context ?? '-'}/${vote.output ?? '-'}`).join(' · ')}`) : null) : null)),
+                  modelNotes(lookupResult),
+                   Object.keys(lookupResult.votes ?? {}).length > 0 ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, `${t('votes')}: ${Object.entries(lookupResult.votes).map(([name, vote]) => `${name} ${vote.context ?? '-'}/${vote.output ?? '-'}`).join(' · ')}`) : null) : null)),
             h('section', { style: { marginTop: 24, paddingTop: 16, borderTop: '1px solid var(--dsw-alias-border-l2)' } },
               h('h4', { style: { margin: '0 0 8px', fontSize: 14 } }, t('updates')),
               described('updateCheckOnStartup') ? control('updateCheckOnStartup') : null,
@@ -468,7 +521,7 @@ window.__ModuleLoader__.load({
               installMessage === 'installNoManager' && updateState.installTarget ? h('code', { style: { display: 'block', overflowWrap: 'anywhere' } }, updateState.installTarget) : null),
             message ? h('p', { role: message === 'saved' || message === 'resetStaged' ? 'status' : 'alert' }, describe(message)) : null,
             ready ? h('div', { style: { display: 'flex', gap: 8, marginTop: 18, flexWrap: 'wrap' } },
-              h('button', { type: 'button', disabled: !editing || busy || !changed, onClick: save, style: primaryButton }, t(busy ? 'saving' : 'save')),
+              h('button', { type: 'button', disabled: !editing || busy || !changed || invalidAliases, onClick: save, style: primaryButton }, t(busy ? 'saving' : 'save')),
               changed ? h('button', { type: 'button', disabled: busy, onClick: discard, style: secondaryButton }, t('discard')) : null,
               h('button', { type: 'button', disabled: !canResetAll, onClick: resetAll, style: { ...secondaryButton, marginLeft: 'auto' } }, t('resetAll'))) : null)
         }

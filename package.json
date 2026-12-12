@@ -1,8 +1,8 @@
 {
   "name": "dsh-model-capability-detector",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "type": "module",
-  "description": "DSH plugin that fills in a third-party provider's model context window, maximum output, image input and reasoning levels from the provider API, original-provider documentation and agreeing third-party sources.",
+  "description": "自动补全 DSH 模型的上下文、输出、识图与推理参数。 Auto-fill DSH model context, output, vision and reasoning settings.",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -57,7 +57,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 <5.0.0",
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.3 <0.2.3-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh": {

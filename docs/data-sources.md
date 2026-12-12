@@ -35,9 +35,17 @@
 | `input` | `architecture.input_modalities`、`input_modalities`、`modalities.input`、`input`、`supported_modalities`、`capabilities.vision` 等布尔标志，以及 `text+image->text` 这类字符串 |
 | `reasoningEfforts` | `reasoning.supported_efforts`、`reasoning_efforts`、`thinking_levels`、`parameters.reasoning_effort.enum` 等 |
 
-模态字符串只解析箭头左侧，不把图片输出当成识图。推理等级会归一化到 pi-ai 词汇（`none → off`、`mid → medium`、`extra high → xhigh` 等）；等级只含 `off` 时写 `reasoningEfforts: false`，阻止目录补入推理能力；只声明支持推理而没有等级时，不会凭空生成等级。
+模态字符串只解析箭头左侧，不把图片输出当成识图。
 
-`max_input_tokens` 与 `max_tokens` 没有统一含义（可能只是输入上限，或默认输出大小），因此只作为参考值，等级 1。
+渠道推理等级的字典键是 DSH 可选档位，值是发给渠道的参数。例如 `['mid', 'ultra']` 会生成 `{ medium: 'mid', max: 'ultra' }`。若同一份枚举同时列出 `max` 和 `ultra`，它们都对应 `max` 档位，但发送值不同，插件会跳过这一档。其他无歧义的档位仍可使用。
+
+枚举里的 `none` 对应 `off: null`（不发送参数）；渠道字典若明确给出 `off: 'none'`，则保留该发送值。只识别到关闭档位时写 `reasoningEfforts: false`。仅声明支持推理、未列出等级时，默认不生成等级。
+
+### 容量冲突
+
+导入草稿和后台写回都在选出各字段的候选值后检查 `maxTokens ≤ contextWindow`。例如，已有窗口为 4096 时，不会自动补入 8192 的最大输出。两项新值相互冲突且无法判断该舍弃哪一项时，两项都跳过。被跳过的值不会进入变更计划或来源回执，也不影响识图和推理等级。若已有两项数值本就冲突，即使开启 `overwrite` 也保留原值，供用户在报告中核对。
+
+`max_input_tokens` 单独记为输入上限提示，不写成 `contextWindow`，也不与输出机械相加。`max_tokens` 的含义因渠道而异，只作为输出参考值，等级 2。
 
 ## 原厂记录
 
@@ -110,7 +118,7 @@ models.dev 是社区镜像，插件不会逐次抓取并核对每个官网字段
 
 第三方来源使用同样的身份键。`model:free` 只取该变体自己的条目，不回退到 `model`；不知道变体规格时留空。用户确认相同后可以显式配置别名。
 
-用户别名在最前面生效：键忽略大小写，精确匹配整个名字，不嵌套，最多 64 条。
+用户别名在最前面生效：`routeModelAliases` 中精确渠道 ID 对应的别名优先，再用全局 `modelAliases`；模型键忽略大小写，精确匹配整个名字，不嵌套。全局最多 64 条，渠道表所有渠道合计最多 64 条。重复的归一化键拒绝保存，不能因大小写重复而静默覆盖。
 
 ### 同系快照推断
 
@@ -134,7 +142,7 @@ models.dev 是社区镜像，插件不会逐次抓取并核对每个官网字段
 | 来源 | 上下文 | 最大输出 | 识图 |
 |---|---|---|---|
 | OpenRouter | `context_length`，缺失时取 `top_provider.context_length` | `top_provider.max_completion_tokens` | `architecture.input_modalities` 含图片为是，只有文本为否 |
-| LiteLLM | `max_input_tokens` | `max_output_tokens`，缺失时取 `max_tokens` | `supports_vision` 为 `true` 才算是；缺失不代表否 |
+| LiteLLM | 明确总窗口字段，如 `context_window`；`max_input_tokens` 只保留为输入提示，不参与总窗口投票 | `max_output_tokens`，缺失时取 `max_tokens` | `supports_vision` 为 `true` 才算是；缺失不代表否 |
 | models.dev | 全部发布者条目的 `limit.context` | `limit.output` | `modalities.input` |
 
 LiteLLM 只读 `mode` 为 `chat`、`responses`、`completion` 的条目。同一来源内部有多条匹配记录时，先看不带 `/` 前缀的主条目（OpenRouter 为没有 `:变体` 的条目）；没有主条目才看全部。然后在这组值里按下面的规则选出该来源的一票。来源内部票数持平时，这个来源对该字段弃权，不会否决其他来源。
@@ -187,7 +195,7 @@ DSH 的模型页在你打开某个模型的「推理」开关时，会先写入�
 | 文件 | 内容 | 版本 |
 |---|---|---|
 | `catalog.json` | models.dev 目录索引 | 7 |
-| `thirdparty.json` | OpenRouter 与 LiteLLM 的紧凑索引 | 3 |
+| `thirdparty.json` | OpenRouter 与 LiteLLM 的紧凑索引 | 4 |
 | `provenance.json` | 来源回执 | 1 |
 
 均位于 `$DSH_HOME/cache/model-capability-detector/`。目录与第三方索引的有效期都是 `catalogTtlMs`，默认 7 天。刷新失败时，同一来源的旧缓存可继续使用，并在下一轮重试。时间戳晚于当前时间的缓存视为不新鲜。目录缓存只保存源地址的哈希。
@@ -196,7 +204,7 @@ DSH 的模型页在你打开某个模型的「推理」开关时，会先写入�
 
 两个第三方来源的地址可用 `openrouterUrl`、`litellmUrl` 改成镜像。缓存条目记录地址的 SHA-256 前 16 位，地址变了就不复用旧快照，也不会把镜像的快照当成默认地址的数据。没有这个字段的旧条目视为默认地址的快照。无效地址（非 http(s)、含凭据）在 Host 侧回退到默认地址。
 
-目录缓存升至 7，第三方缓存升至 3；旧版宽松身份索引不再复用，下一轮重新下载，无需删除缓存文件。
+目录缓存为 7，第三方缓存为 4；第三方旧索引将输入上限当总窗口，因此不复用，下一轮重新下载，无需删除缓存文件。
 
 ## 已知限制
 

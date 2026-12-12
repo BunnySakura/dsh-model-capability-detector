@@ -6,9 +6,9 @@ When you add or save a third-party API provider in DSH, this plugin fills in eac
 
 ## Features
 
-- **Fetch available models** fills in capabilities for every model at once and hands them to the editing draft. This step does not save anything.
-- After a provider is saved or edited, after a configuration reload and a few seconds after startup, empty fields are filled in the background.
-- Only empty fields are filled. Values you typed are left alone.
+- **Fetch available models** enriches the draft for custom providers using `openai-completions`, `openai-responses` or `anthropic-messages`. It does not save the draft. DSH handles discovery for native Gemini (`google-generative-ai`) and other protocols.
+- The plugin fills missing fields after provider edits, configuration reloads and startup. For other protocols, it skips the provider listing but can still use catalog data if enabled.
+- By default, the plugin preserves values you entered. Both draft import and background detection skip proposed limits that would make maximum output exceed the context window. Other capabilities are still eligible.
 - A detection report on the settings page shows where each value came from and why a field stayed empty.
 
 ## Installation
@@ -49,7 +49,8 @@ You can also give the plugin a `config` in your profile's `cordis.patch.yml`. Pr
 | `openrouterUrl` | `https://openrouter.ai/api/v1/models` | OpenRouter model list address. Point it at a mirror if the default is unreachable; http(s) without credentials only |
 | `litellmUrl` | `model_prices_and_context_window.json` in the LiteLLM repository | LiteLLM model table address, same rules |
 | `upgradeWritten` | `true` | Upgrade values the plugin wrote earlier when a stronger source appears |
-| `modelAliases` | `{}` | Model-name aliases, format below |
+| `modelAliases` | `{}` | Global model-name aliases, format below |
+| `routeModelAliases` | `{}` | Aliases keyed by exact provider route ID; override global aliases, at most 64 mappings across all routes |
 | `catalogUrl` | `https://models.dev/api.json` | models.dev catalog address; http(s) without credentials only |
 | `catalogTimeoutMs` | `30000` | Catalog request timeout |
 | `catalogMaxBytes` | `16777216` | Catalog size limit |
@@ -78,11 +79,23 @@ Each field takes the first available value from this list; higher entries win:
 1. **Provider API:** unambiguous fields in the provider's model list, such as `context_length` or `max_output_tokens`.
 2. **Original-provider documentation:** the built-in reviewed record, and models.dev entries that carry an original-provider documentation host.
 3. **Third-party consensus:** a value is used when at least two of OpenRouter, LiteLLM and models.dev agree. Numbers within 5% of each other agree and the smaller one is used.
-4. **API hints:** `max_input_tokens` and `max_tokens` mean different things across gateways, so they are used only when nothing above has a value.
+4. **API hints:** ambiguous `max_tokens` fills output only when stronger sources omit it. `max_input_tokens` is an input-limit hint, never a total context window; it is not added to output mechanically.
 
 Reasoning levels come only from the provider API and original-provider records. If the provider lists `deepseek-v4.1-flash` while the original provider only documents the dated `deepseek-v4.1-flash-1017`, and every dated snapshot of that vendor states the same levels, the levels are inferred and shown as "Same-line snapshots" in the report. Context window and maximum output are never inferred this way. An original specification describes the model itself and **does not guarantee a third-party provider exposes the same limits**.
 
 When a model name does not match, add one line per alias under **Model name aliases** in the form `provider's name = standard model name`. Aliases match exactly, never chain and only redirect metadata lookup; the request ID stays unchanged. Dates and variants such as `:free` retain their identity. Add an explicit alias only after confirming the base model specifications apply.
+
+For a deployment name that means different models on different routes, use **Route model aliases**: one `route ID | request model = standard model` per line. Route IDs are case-sensitive; model names are case-insensitive. These mappings take precedence over global aliases and never chain.
+
+```yaml
+routeModelAliases:
+  gateway-a:
+    deployment: gpt-4o
+  gateway-b:
+    deployment: claude-sonnet-4-5
+```
+
+The lookup accepts an optional route ID. Discovery without a route ID can use only global aliases; detection after saving uses the route mapping.
 
 The exact rules are in [Data sources and value rules](docs/data-sources.md).
 
@@ -102,7 +115,7 @@ The settings page's **Detection report** lists each provider and model with ever
 | Third-party sources disagree | Clearly different numbers with equal support | Type the value |
 | Public sources are off | `catalogFallback` is `false` | Turn that option on |
 
-**Look up a model name** shows what a name resolves to and each third-party source's value without changing anything. **Detect again now** runs a pass immediately. None of the three contacts your provider or shows an address, key or header.
+**Look up a model name** accepts an optional route ID and shows the mapping and sources without changing settings. The report and lookup do not contact a channel. **Detect again now** may request your channel model list and refreshes the report when finished. These views never show an address, key or header. Channel declarations, model specifications and unconfirmed limits are distinguished; a declaration is not a capacity probe. Output above the configured window produces a warning without rewriting existing values.
 
 ## FAQ
 

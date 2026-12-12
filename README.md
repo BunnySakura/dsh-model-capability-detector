@@ -6,9 +6,9 @@
 
 ## 功能
 
-- 点击「获取可用模型」时，立刻为每个模型补全能力，并交给编辑草稿。这一步本身不保存配置。
-- 保存或修改渠道、重载配置、启动数秒后，在后台为空字段补值。
-- 只补空字段。你手填的值不会被改动。
+- 点击「获取可用模型」时，插件为使用 `openai-completions`、`openai-responses` 或 `anthropic-messages` 的自定义渠道补全草稿，不保存配置。Gemini 原生协议（`google-generative-ai`）及其他协议交给 DSH 处理。
+- 保存或修改渠道、重载配置、启动数秒后，插件在后台补全缺失的字段。对于上述三种协议以外的渠道，插件不请求模型列表，但仍可按设置参考目录。
+- 默认保留手填值。导入草稿和后台补全都会跳过导致最大输出超过上下文窗口的候选值，其他能力照常处理。
 - 设置页提供检测报告，告诉你每个字段的值来自哪里，没填上的原因是什么。
 
 ## 安装
@@ -49,7 +49,8 @@ https://github.com/BunnySakura/dsh-model-capability-detector
 | `openrouterUrl` | `https://openrouter.ai/api/v1/models` | OpenRouter 模型列表地址。默认地址访问不了时可改成镜像，只接受不含凭据的 http(s) |
 | `litellmUrl` | LiteLLM 仓库里的 `model_prices_and_context_window.json` | LiteLLM 模型表地址，规则同上 |
 | `upgradeWritten` | `true` | 出现更强来源时升级插件早先写入的值 |
-| `modelAliases` | `{}` | 模型名别名，格式见下文 |
+| `modelAliases` | `{}` | 全局模型名别名，格式见下文 |
+| `routeModelAliases` | `{}` | 按渠道 ID 配置的模型别名，优先于全局别名；所有渠道合计最多 64 条 |
 | `catalogUrl` | `https://models.dev/api.json` | models.dev 目录地址，只接受不含凭据的 http(s) |
 | `catalogTimeoutMs` | `30000` | 目录请求超时 |
 | `catalogMaxBytes` | `16777216` | 目录大小上限 |
@@ -78,11 +79,23 @@ https://github.com/BunnySakura/dsh-model-capability-detector
 1. **渠道 API**：渠道模型列表里含义明确的字段，如 `context_length`、`max_output_tokens`。
 2. **原厂文档**：内置的核验记录，以及 models.dev 里带原厂文档域名的原厂记录。
 3. **权威第三方**：OpenRouter、LiteLLM、models.dev 三家中至少两家一致才采用。数值相差 5% 以内算一致，取较小的值。
-4. **API 参考值**：`max_input_tokens` 和 `max_tokens` 在各家网关里含义不一，只在前面都没有值时才用。
+4. **API 参考值**：含义不明的 `max_tokens` 只在没有更好输出来源时使用。`max_input_tokens` 单独作为输入上限提示，不作为总上下文补值，也不与输出机械相加。
 
 推理等级只来自渠道 API 和原厂记录。渠道只列 `deepseek-v4.1-flash`、原厂只登记带日期的 `deepseek-v4.1-flash-1017` 时，若该厂商所有带日期快照给出相同等级，会据此推断，并在报告里标「同系快照推断」。上下文和最大输出不做这种推断。原厂规格是模型本身的能力，**不保证第三方渠道开放同样的上限**。
 
 模型名对不上时，可以在设置页「模型名别名」里每行写一条 `渠道里的名字 = 标准模型名`。别名精确匹配，不嵌套，且只用于查规格，不会修改实际请求 ID。日期快照和 `:free` 等变体保留身份，不自动套用基础模型的容量；确认相同时再显式配别名。
+
+同名部署在不同渠道指向不同模型时，使用「渠道模型别名」：每行 `渠道 ID | 请求模型名 = 标准模型名`。渠道 ID 区分大小写，模型名忽略大小写；这张表优先于全局别名，不递归。例如：
+
+```yaml
+routeModelAliases:
+  gateway-a:
+    deployment: gpt-4o
+  gateway-b:
+    deployment: claude-sonnet-4-5
+```
+
+「试查模型名」可以指定渠道 ID 来验证映射。创建渠道时 DSH 尚未提供请求渠道 ID 的场景只能使用全局映射，保存后的检测会使用渠道映射。
 
 具体规则见 [数据来源与取值规则](docs/data-sources.md)。
 
@@ -102,7 +115,7 @@ https://github.com/BunnySakura/dsh-model-capability-detector
 | 第三方来源不一致 | 数值相差明显且票数相同 | 手填 |
 | 公开来源已关闭 | `catalogFallback` 为 `false` | 打开该选项 |
 
-「试查模型名」输入一个名字，就能看到它会解析成什么，以及各第三方来源的取值，不改任何配置。「立即重新检测」会马上跑一轮。这三项都不联系你的渠道，也不显示地址、密钥或请求头。
+「试查模型名」输入模型名和可选渠道 ID，查看映射和来源，不改配置；报告和试查不联系渠道。「立即重新检测」会执行检测，可能请求你的渠道模型列表，完成后自动刷新报告。这些页面不显示渠道地址、密钥或请求头。来源区分渠道声明、模型规格和渠道未确认；渠道声明不代表已实测容量。最大输出超过当前窗口时报告提示核对，不擅自修改已有值。
 
 ## 常见问题
 

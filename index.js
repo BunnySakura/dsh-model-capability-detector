@@ -4,13 +4,13 @@ import { format } from 'node:util'
 
 import { loadCatalog, resolveName, toLookup } from './lib/catalog.js'
 import { createDiagnostics, sanitizeMessage } from './lib/diagnostics.js'
-import { configured, listingHeaders, listingUrl, readListing } from './lib/detect.js'
+import { configured, listingHeaders, listingUrl, readListing, supportsListing } from './lib/detect.js'
 import { attachDiscovery, createDiscoveryCache, waitWithSignal } from './lib/discovery.js'
 import { readJsonResponse } from './lib/http.js'
 import { applyAlias } from './lib/names.js'
 import { cleanEfforts, describePresets, presetEfforts } from './lib/presets.js'
 import { probeModel } from './lib/probe.js'
-import { createProvenance } from './lib/provenance.js'
+import { createProvenance, provenanceKey } from './lib/provenance.js'
 import { DEFAULTS, createSettingsStore } from './lib/settings.js'
 import { loadThirdParty } from './lib/sources.js'
 import { rankOf, resolveTiered } from './lib/tiers.js'
@@ -70,17 +70,25 @@ export function apply(ctx, rawConfig) {
   let disposed = false
   let timer
   let startupTimer
-  let running = false
-  let dirty = false
+  let pumpPending
+  let queuedReason
   let lastInspected
-  let catalog
-  let catalogLoadedAt = 0
-  let catalogPending
-  let thirdParty
-  let thirdPartyLoadedAt = 0
-  let thirdPartyPending
-  const lifetime = new AbortController()
+  // Pending loads belong to one settings generation, including their finalizers.
+  const createGeneration = () => ({ controller: new AbortController(), catalog: {}, thirdParty: {} })
+  let generation = createGeneration()
   const discoveryCache = createDiscoveryCache()
+  // Bounded, process-local diagnostics only; no endpoint, credential or raw name
+  // is stored in the key. A changed endpoint cannot reuse the old declaration.
+  const inputDeclarations = new Map()
+  const inputKey = (route, model, profile) => provenanceKey(route, model, JSON.stringify([profile?.baseURL ?? '', profile?.api ?? 'openai-completions']))
+  const rememberInputs = (route, profile, listing) => {
+    for (const model of listing) {
+      const key = inputKey(route, model.id, profile)
+      inputDeclarations.delete(key)
+      if (Number.isSafeInteger(model.inputLimit) && model.inputLimit > 0) inputDeclarations.set(key, model.inputLimit)
+    }
+    while (inputDeclarations.size > 1000) inputDeclarations.delete(inputDeclarations.keys().next().value)
+  }
   const provenanceStore = createProvenance(home)
   let logging
   let logPath
@@ -131,16 +139,16 @@ export function apply(ctx, rawConfig) {
       return undefined
     }
   }
-  const ensureCatalog = async () => {
-    if (disposed || config.catalogFallback === false || typeof homePath !== 'function') return undefined
-    if (catalog !== undefined && Date.now() - catalogLoadedAt < config.catalogTtlMs) return catalog
-    if (catalogPending !== undefined) return catalogPending
-    catalogPending = (async () => {
+  const ensureCatalog = async ({ catalog, controller: { signal } }) => {
+    if (signal.aborted || config.catalogFallback === false || typeof homePath !== 'function') return undefined
+    if (catalog.lookup !== undefined && Date.now() - catalog.loadedAt < config.catalogTtlMs) return catalog.lookup
+    if (catalog.pending !== undefined) return catalog.pending
+    catalog.pending = (async () => {
       const loaded = await loadCatalog({
         homePath: homePath(), url: config.catalogUrl, ttlMs: config.catalogTtlMs,
-        timeoutMs: config.catalogTimeoutMs, maxBytes: config.catalogMaxBytes, signal: lifetime.signal,
+        timeoutMs: config.catalogTimeoutMs, maxBytes: config.catalogMaxBytes, signal,
       })
-      if (disposed) return undefined
+      if (signal.aborted) return undefined
       if (!loaded.ok) {
         note('catalog-failed', { reason: loaded.reason })
         logger.warn('model-capability-detector: catalog unavailable: %s', loaded.reason)
@@ -148,38 +156,39 @@ export function apply(ctx, rawConfig) {
       }
       if (loaded.warning !== undefined) logger.warn('model-capability-detector: cached catalog: %s', loaded.warning)
       note('catalog-loaded', { source: loaded.source })
-      catalog = toLookup(loaded.index)
+      catalog.lookup = toLookup(loaded.index)
       // Retry stale data on a later pass rather than treating it as fresh for a week.
-      catalogLoadedAt = loaded.source === 'stale-cache' ? 0 : Date.now()
-      return catalog
-    })()
-    try { return await catalogPending } finally { catalogPending = undefined }
+      catalog.loadedAt = loaded.source === 'stale-cache' ? 0 : Date.now()
+      return catalog.lookup
+    })().finally(() => { catalog.pending = undefined })
+    return catalog.pending
   }
-  const ensureThirdParty = async () => {
-    if (disposed || config.catalogFallback === false || config.thirdPartySources === false
+  const ensureThirdParty = async ({ thirdParty, controller: { signal } }) => {
+    if (signal.aborted || config.catalogFallback === false || config.thirdPartySources === false
       || config.catalogNumericStrategy !== 'official' || typeof homePath !== 'function') return undefined
-    if (thirdParty !== undefined && Date.now() - thirdPartyLoadedAt < config.catalogTtlMs) return thirdParty
-    if (thirdPartyPending !== undefined) return thirdPartyPending
-    thirdPartyPending = (async () => {
+    if (thirdParty.lookup !== undefined && Date.now() - thirdParty.loadedAt < config.catalogTtlMs) return thirdParty.lookup
+    if (thirdParty.pending !== undefined) return thirdParty.pending
+    thirdParty.pending = (async () => {
       const loaded = await loadThirdParty({
-        homePath: homePath(), ttlMs: config.catalogTtlMs, timeoutMs: config.catalogTimeoutMs, signal: lifetime.signal,
+        homePath: homePath(), ttlMs: config.catalogTtlMs, timeoutMs: config.catalogTimeoutMs, signal,
         urls: { openrouter: config.openrouterUrl, litellm: config.litellmUrl },
       })
-      if (disposed) return undefined
+      if (signal.aborted) return undefined
       note('third-party-loaded', { status: loaded.status })
       if (Object.keys(loaded.lookups).length === 0) return undefined
-      thirdParty = loaded.lookups
+      thirdParty.lookup = loaded.lookups
       // Retry a source that only answered from stale cache on a later pass.
-      thirdPartyLoadedAt = Object.values(loaded.status).every((state) => state === 'network' || state === 'cache') ? Date.now() : 0
-      return thirdParty
-    })()
-    try { return await thirdPartyPending } finally { thirdPartyPending = undefined }
+      thirdParty.loadedAt = Object.values(loaded.status).every((state) => state === 'network' || state === 'cache') ? Date.now() : 0
+      return thirdParty.lookup
+    })().finally(() => { thirdParty.pending = undefined })
+    return thirdParty.pending
   }
-  const answerFor = (lookup, third, id) => (config.catalogNumericStrategy === 'official'
-    ? resolveTiered(lookup, third, id, { aliases: config.modelAliases })
-    : resolveName(lookup, applyAlias(config.modelAliases, id), { numericStrategy: config.catalogNumericStrategy }))
-  const resolveCatalog = (lookup, third, id) => {
-    const answer = answerFor(lookup, third, id)
+  const aliasOptions = (route) => ({ route, routeAliases: config.routeModelAliases })
+  const answerFor = (lookup, third, id, route) => (config.catalogNumericStrategy === 'official'
+    ? resolveTiered(lookup, third, id, { aliases: config.modelAliases, ...aliasOptions(route) })
+    : resolveName(lookup, applyAlias(config.modelAliases, id, aliasOptions(route)), { numericStrategy: config.catalogNumericStrategy }))
+  const resolveCatalog = (lookup, third, id, route) => {
+    const answer = answerFor(lookup, third, id, route)
     if (answer.status !== 'resolved') note('catalog-miss', { model: id, status: answer.status })
     else {
       if (Object.keys(answer.withheld).length > 0) note('catalog-withheld', { model: id, withheld: answer.withheld })
@@ -209,24 +218,28 @@ export function apply(ctx, rawConfig) {
     }
     return wanted
   }
-  const enrich = async (providers, detected, receiptFor = noReceipts) => {
+  const enrich = async (owner, providers, detected, receiptFor = noReceipts, routeFor = (route) => route) => {
+    const { signal } = owner.controller
+    signal.throwIfAborted()
     const wanted = wantedFor(providers, detected, receiptFor)
-    const lookup = wanted.length > 0 ? await ensureCatalog() : undefined
+    const lookup = wanted.length > 0 ? await waitWithSignal(ensureCatalog(owner), signal) : undefined
+    signal.throwIfAborted()
     let third
     if (wanted.length > 0 && config.catalogNumericStrategy === 'official' && config.thirdPartySources !== false) {
       // Third-party tables are fetched only when original records leave a wanted field open.
       const base = lookup ?? toLookup(undefined)
-      const open = wanted.some(({ id, fields }) => {
-        const answer = resolveTiered(base, undefined, id, { aliases: config.modelAliases })
+      const open = wanted.some(({ route, id, fields }) => {
+        const answer = resolveTiered(base, undefined, id, { aliases: config.modelAliases, ...aliasOptions(routeFor(route)) })
         return fields.some((field) => answer.safe[field] === undefined && answer.withheld[field] === undefined)
       })
-      if (open) third = await ensureThirdParty()
+      if (open) third = await waitWithSignal(ensureThirdParty(owner), signal)
     }
+    signal.throwIfAborted()
     const presetId = config.reasoningPreset
     const presetValue = presetId === undefined || presetId === 'none' ? undefined : presetEfforts(presetId)
     return mergeDetected(providers, detected, config.overwrite === true, {
       resolve: config.catalogFallback === false ? undefined : lookup === undefined && config.catalogNumericStrategy !== 'official'
-        ? undefined : (id) => resolveCatalog(lookup ?? toLookup(undefined), third, id),
+        ? undefined : (id, route) => resolveCatalog(lookup ?? toLookup(undefined), third, id, routeFor(route)),
       allowedFields: catalogFields,
       receiptFor, upgrade: config.upgradeWritten !== false,
       preset: presetValue === undefined ? undefined : { id: presetId, efforts: presetValue },
@@ -236,11 +249,14 @@ export function apply(ctx, rawConfig) {
     baseURL: profile.baseURL.trim(), api: profile.api ?? 'openai-completions',
     apiKey: await resolveApiKey(profile), headers: profile.headers,
   })
-  const readEndpoint = (target, signal = lifetime.signal) => fetchListing({
+  const readEndpoint = (target, signal) => fetchListing({
     ...target, timeoutMs: config.timeoutMs, maxResponseBytes: config.maxResponseBytes, signal,
   })
 
   const discover = async (request, signal) => {
+    const owner = generation
+    const linked = signal === undefined ? owner.controller.signal : AbortSignal.any([owner.controller.signal, signal])
+    linked.throwIfAborted()
     const stored = readProfile()?.providers?.[request.provider]
     const api = request.api ?? stored?.api ?? 'openai-completions'
     const sameEndpoint = typeof stored?.baseURL === 'string'
@@ -256,23 +272,23 @@ export function apply(ctx, rawConfig) {
     }
     const target = {
       baseURL: request.baseURL.trim(), api,
-      apiKey: explicitKey || (sameEndpoint ? await resolveApiKey(stored) : undefined), headers,
+      apiKey: explicitKey || (sameEndpoint ? await waitWithSignal(resolveApiKey(stored), linked) : undefined), headers,
     }
-    const linked = AbortSignal.any([lifetime.signal, ...(signal === undefined ? [] : [signal])])
-    const models = await readEndpoint(target, linked)
     linked.throwIfAborted()
-    discoveryCache.put(target, models)
+    const models = await waitWithSignal(readEndpoint(target, linked), linked)
+    linked.throwIfAborted()
     const draft = { draft: { models: models.map(({ id }) => ({ id })) } }
     const detected = new Map([['draft', new Map(models.map((entry) => [entry.id, entry]))]])
-    const result = await waitWithSignal(enrich(draft, detected), linked)
+    const result = await waitWithSignal(enrich(owner, draft, detected, noReceipts, () => request.provider), linked)
     linked.throwIfAborted()
+    discoveryCache.put(target, models)
     const merged = new Map(result.providers.draft.models.map((model) => [model.id, model]))
     note('models-discovered', { models: models.length })
     // A successful explicit refresh can disclose new fields even when the user
     // saves identical model rows. Invalidate the background signature, but wait
     // for a later save/reload event before considering a configuration write.
     lastInspected = undefined
-    return models.map((model) => ({ ...model, ...merged.get(model.id) }))
+    return models.map(({ id, name }) => ({ name, ...merged.get(id) }))
   }
   // The Models-page bridge follows `discoveryTrigger` while the plugin runs.
   let llmOwner = typeof ctx.inject === 'function' ? undefined : ctx
@@ -285,6 +301,7 @@ export function apply(ctx, rawConfig) {
     if (typeof llm?.discoverModels !== 'function' || typeof llm.listConfigurableProviders !== 'function') return
     detachBridge = attachDiscovery(llm, {
       settingsNs: () => config.settingsNs, discover, isActive: () => config.enabled !== false,
+      storedApi: (provider) => provider === undefined ? undefined : readProfile()?.providers?.[provider]?.api,
       onError: (error) => { note('discovery-failed', { message: sanitizeMessage(error) }); logger.warn('%s', sanitizeMessage(error)) },
     })
   }
@@ -292,44 +309,47 @@ export function apply(ctx, rawConfig) {
     ctx.inject(['llm'], (owner) => { llmOwner = owner; syncBridge(); return () => { detachBridge?.(); detachBridge = undefined; llmOwner = undefined } })
   } else syncBridge()
 
-  const runOnce = async (reason) => {
-    if (disposed || config.enabled === false) return
+  const runOnce = async (reason, owner) => {
+    const { signal } = owner.controller
+    if (signal.aborted || config.enabled === false) return
     note('pass-start', { reason })
     const current = readProfile()
     if (current === undefined) return
     const signature = JSON.stringify(current.providers)
     if (lastInspected === signature) return
-    const receiptFor = await provenanceStore.load()
+    const receiptFor = await waitWithSignal(provenanceStore.load(), signal)
+    signal.throwIfAborted()
     const improvable = (providers) => hasBlanks(providers, config.overwrite === true)
       || (config.upgradeWritten !== false && hasUpgradable(providers, receiptFor))
     if (!improvable(current.providers)) { lastInspected = signature; return }
     const detected = new Map()
     let failed = false
     for (const [route, profile] of Object.entries(current.providers)) {
-      if (disposed) return
+      if (signal.aborted) return
       if (!Array.isArray(profile?.models) || !improvable({ [route]: profile })) continue
-      if (typeof profile.baseURL !== 'string' || !profile.baseURL.trim()) continue
+      if (!supportsListing(profile.api) || typeof profile.baseURL !== 'string' || !profile.baseURL.trim()) continue
       try {
-        const target = await targetFor(profile)
-        lifetime.signal.throwIfAborted()
+        const target = await waitWithSignal(targetFor(profile), signal)
+        signal.throwIfAborted()
         const cached = discoveryCache.get(target)
-        const listing = cached ?? await readEndpoint(target)
-        lifetime.signal.throwIfAborted()
+        const listing = cached ?? await waitWithSignal(readEndpoint(target, signal), signal)
+        signal.throwIfAborted()
         detected.set(route, new Map(listing.map((entry) => [entry.id, entry])))
+        rememberInputs(route, profile, listing)
         note('route-probed', { route, models: listing.length, cached: cached !== undefined })
       } catch (error) {
-        if (disposed) return
+        if (signal.aborted) return
         failed = true
         note('route-failed', { route, message: sanitizeMessage(error) })
         logger.warn('model-capability-detector: route "%s" failed: %s', route, sanitizeMessage(error))
       }
     }
-    const { providers, changes, fallbacks, provenance, upgrades } = await enrich(current.providers, detected, receiptFor)
-    if (disposed) return
+    const { providers, changes, fallbacks, provenance, upgrades } = await enrich(owner, current.providers, detected, receiptFor)
+    if (signal.aborted) return
     if (changes.length === 0 || sameProviders(providers, current.providers)) {
       // Better evidence for an unchanged value only refreshes its receipt.
       if (provenance.length > 0 && config.dryRun !== true) await provenanceStore.record(provenance)
-      if (!failed) lastInspected = signature
+      if (!signal.aborted && !failed) lastInspected = signature
       return
     }
     const report = describeChanges(changes).join('\n')
@@ -342,38 +362,53 @@ export function apply(ctx, rawConfig) {
     // Network I/O can outlive a user edit. Even if a test/service accepts a stale
     // revision, do not replace model arrays computed from an outdated snapshot.
     const latest = readProfile()
-    if (latest === undefined) return
+    if (signal.aborted || latest === undefined) return
     if (latest.revision !== current.revision || JSON.stringify(latest.providers) !== signature) {
-      dirty = true
+      queuedReason ??= 'profile-changed'
       return
     }
     lastInspected = failed ? undefined : JSON.stringify(providers)
     try {
       await outsideTransaction(() => ctx.settings.update(config.settingsNs, { providers }, current.revision))
+      if (signal.aborted) return
       await provenanceStore.record(provenance)
+      if (signal.aborted) return
       note('pass-written', { changes: changes.length, fallbacks: fallbacks.length, upgrades })
       logger.info('model-capability-detector: detected capabilities:\n%s\n%s', report, viaCatalog)
     } catch (error) {
+      if (signal.aborted) return
       lastInspected = undefined
       note('pass-write-refused', { message: sanitizeMessage(error) })
       logger.warn('model-capability-detector: write refused: %s', sanitizeMessage(error))
     }
   }
-  const pump = async (reason) => {
-    if (disposed) return
-    if (running) { dirty = true; return }
-    running = true
-    try {
-      do { dirty = false; await runOnce(reason) } while (dirty && !disposed)
-    } finally { running = false }
+  const pump = (reason) => {
+    if (disposed || config.enabled === false) return Promise.resolve()
+    queuedReason = reason
+    if (pumpPending !== undefined) return pumpPending
+    pumpPending = Promise.resolve().then(async () => {
+      try {
+        while (queuedReason !== undefined && !disposed && config.enabled !== false) {
+          const nextReason = queuedReason
+          const owner = generation
+          queuedReason = undefined
+          try { await runOnce(nextReason, owner) } catch (error) {
+            if (owner.controller.signal.aborted) continue
+            note('pass-failed', { message: sanitizeMessage(error) })
+            logger.error('model-capability-detector: pass failed: %s', sanitizeMessage(error))
+            if (queuedReason === undefined) throw error
+          }
+        }
+      } finally { pumpPending = undefined }
+    })
+    return pumpPending
   }
   const kick = (reason) => {
     if (disposed) return
-    void Promise.resolve().then(() => outsideTransaction(() => pump(reason))).catch((error) => {
-      if (disposed) return
-      note('pass-failed', { message: sanitizeMessage(error) })
-      logger.error('model-capability-detector: pass failed: %s', sanitizeMessage(error))
-    })
+    const { signal } = generation.controller
+    void Promise.resolve().then(() => {
+      if (!signal.aborted) return outsideTransaction(() => pump(reason))
+    }).catch(() => {})
   }
   const schedule = (reason) => {
     if (disposed || config.enabled === false) return
@@ -388,43 +423,65 @@ export function apply(ctx, rawConfig) {
     'official-sibling': 'sibling', 'third-party-consensus': 'third-party', 'api-hint': 'hint', 'legacy-catalog': 'legacy', preset: 'preset', manual: 'manual',
   }
   const tierOf = (source) => TIER[source?.kind] ?? 'unknown'
-  const sourcesFor = async (needThird) => {
-    const lookup = config.catalogFallback === false ? undefined : await ensureCatalog()
-    const third = needThird ? await ensureThirdParty() : undefined
+  const sourcesFor = async (owner, needThird) => {
+    const { signal } = owner.controller
+    const lookup = config.catalogFallback === false ? undefined : await waitWithSignal(ensureCatalog(owner), signal)
+    signal.throwIfAborted()
+    const third = needThird ? await waitWithSignal(ensureThirdParty(owner), signal) : undefined
     return { lookup: lookup ?? toLookup(undefined), third }
   }
+  const scopeOf = (source) => source?.kind === 'channel-api' ? 'channel-declared'
+    : ['official-verified', 'original-provider-mirror', 'official-sibling'].includes(source?.kind) ? 'model-spec' : 'unconfirmed'
+  const inputLimitOf = (answer) => {
+    const values = [...new Set(Object.values(answer?.votes ?? {}).map((vote) => vote?.inputLimit).filter((value) => Number.isSafeInteger(value) && value > 0))]
+    return values.length === 1 ? values[0] : undefined
+  }
+  const warningsOf = (fields) => {
+    const context = fields.contextWindow?.value, output = fields.maxTokens?.value
+    return Number.isSafeInteger(context) && Number.isSafeInteger(output) && output > context ? ['output-exceeds-context'] : []
+  }
   const summarize = (answer, field) => (answer.safe?.[field] !== undefined
-    ? { state: 'found', value: answer.safe[field], tier: tierOf(answer.sources?.[field] ?? { kind: 'legacy-catalog' }), match: answer.sources?.[field]?.match ?? answer.match }
+    ? { state: 'found', value: answer.safe[field], tier: tierOf(answer.sources?.[field] ?? { kind: 'legacy-catalog' }), scope: scopeOf(answer.sources?.[field]), match: answer.sources?.[field]?.match ?? answer.match }
     : {
       state: 'empty', reason: answer.reasons?.[field] ?? (answer.withheld?.[field] !== undefined ? 'withheld' : answer.reason ?? answer.status),
       // For a missing level set, whether the sources at least agree that the model reasons.
       ...field === 'reasoningEfforts' && answer.reasoningSupport !== undefined ? { support: answer.reasoningSupport.state } : {},
     })
+  const cancelled = () => ({ ok: false, reason: disposed || config.enabled === false ? 'disabled' : 'settings-changed' })
   const buildReport = async () => {
+    if (disposed) return cancelled()
+    const owner = generation
+    const { signal } = owner.controller
     const current = readProfile()
     if (current === undefined) return { ok: false, reason: 'settings-unavailable' }
     const receiptFor = await provenanceStore.load()
+    if (signal.aborted) return cancelled()
     const blank = Object.values(current.providers).some((profile) => Array.isArray(profile?.models)
       && profile.models.some((model) => typeof model?.id === 'string' && FIELDS.some((field) => !configured(model[field]))))
-    const { lookup, third } = blank ? await sourcesFor(config.thirdPartySources !== false) : { lookup: toLookup(undefined), third: undefined }
+    const sources = blank ? await reportSources(owner) : { lookup: toLookup(undefined), third: undefined }
+    if (signal.aborted) return cancelled()
+    const { lookup, third } = sources
     const routes = []
     for (const [route, profile] of Object.entries(current.providers)) {
       if (!Array.isArray(profile?.models)) continue
       const models = []
       for (const model of profile.models) {
         if (typeof model?.id !== 'string') continue
-        const answer = FIELDS.some((field) => !configured(model[field])) ? answerFor(lookup, third, model.id) : undefined
+        const answer = FIELDS.some((field) => !configured(model[field])) ? answerFor(lookup, third, model.id, route) : undefined
         const fields = {}
         for (const field of FIELDS) {
           if (configured(model[field])) {
             const receipt = receiptFor(route, model.id, field)
             const written = receipt !== undefined && sameValue(receipt.value, model[field])
-            fields[field] = { state: 'set', value: model[field], tier: written ? tierOf(receipt.source) : 'manual' }
+            fields[field] = { state: 'set', value: model[field], tier: written ? tierOf(receipt.source) : 'manual', ...(written ? { scope: scopeOf(receipt.source) } : {}) }
           } else if (config.catalogFallback === false) fields[field] = { state: 'empty', reason: 'catalog-disabled' }
           else if (!catalogFields.includes(field)) fields[field] = { state: 'empty', reason: 'field-disabled' }
           else fields[field] = summarize(answer, field)
         }
-        models.push({ id: model.id, matched: answer?.status === 'resolved' ? answer.identity ?? true : answer === undefined ? undefined : false, fields })
+        const declaredInput = inputDeclarations.get(inputKey(route, model.id, profile))
+        const inputLimit = declaredInput ?? inputLimitOf(answer)
+        models.push({ id: model.id, matched: answer?.status === 'resolved' ? answer.identity ?? true : answer === undefined ? undefined : false, fields, warnings: warningsOf(fields),
+          ...inputLimit === undefined ? {} : { inputLimit, inputScope: declaredInput === undefined ? 'unconfirmed' : 'channel-declared' } })
       }
       routes.push({ route, api: profile.api ?? 'openai-completions', models })
     }
@@ -433,21 +490,34 @@ export function apply(ctx, rawConfig) {
       probeEnabled: config.probeEnabled === true, preset: config.reasoningPreset ?? 'none', presets: describePresets(),
     }
   }
-  const lookupModel = async (model) => {
+  const reportSources = async (owner) => {
+    try { return await sourcesFor(owner, config.thirdPartySources !== false) } catch (error) {
+      if (!owner.controller.signal.aborted) throw error
+      return undefined
+    }
+  }
+  const lookupModel = async (model, route) => {
+    if (disposed) return cancelled()
+    const owner = generation
     if (typeof model !== 'string' || model.trim().length === 0 || model.length > 200) return { ok: false, reason: 'invalid-model' }
-    const { lookup, third } = await sourcesFor(config.thirdPartySources !== false)
-    const answer = answerFor(lookup, third, model.trim())
+    if (route !== undefined && (typeof route !== 'string' || !route.trim() || route.length > 128)) return { ok: false, reason: 'invalid-route' }
+    const sources = await reportSources(owner)
+    if (owner.controller.signal.aborted) return cancelled()
+    const { lookup, third } = sources
+    const answer = answerFor(lookup, third, model.trim(), route?.trim())
     const fields = Object.fromEntries(FIELDS.map((field) => [field, summarize(answer, field)]))
     return {
       ok: true, model: model.trim(), status: answer.status, match: answer.match, aliased: answer.aliased === true,
       identity: answer.identity, reason: answer.status === 'resolved' ? undefined : answer.reason, fields, votes: answer.votes ?? {},
+      warnings: warningsOf(fields), ...inputLimitOf(answer) === undefined ? {} : { inputLimit: inputLimitOf(answer) },
     }
   }
   const rescan = async () => {
     if (disposed || config.enabled === false) return { ok: false, reason: 'disabled' }
+    const { signal } = generation.controller
     lastInspected = undefined
-    try { await outsideTransaction(() => pump('manual-rescan')) } catch { return { ok: false, reason: 'failed' } }
-    return { ok: true }
+    try { await outsideTransaction(() => pump('manual-rescan')) } catch { return signal.aborted ? cancelled() : { ok: false, reason: 'failed' } }
+    return signal.aborted ? cancelled() : { ok: true }
   }
   /** Write a reasoning dictionary onto one blank model row, on the user's request. */
   const applyReasoning = async ({ route, model, preset, efforts }) => {
@@ -457,6 +527,7 @@ export function apply(ctx, rawConfig) {
       return { ok: false, reason: 'invalid-request' }
     }
     if (preset !== undefined && presetEfforts(preset) === undefined) return { ok: false, reason: 'unknown-preset' }
+    const { signal } = generation.controller
     const value = preset !== undefined ? presetEfforts(preset) : cleanEfforts(efforts)
     if (value === undefined) return { ok: false, reason: 'invalid-request' }
     const current = readProfile()
@@ -472,13 +543,15 @@ export function apply(ctx, rawConfig) {
     try {
       await outsideTransaction(() => ctx.settings.update(config.settingsNs, { providers }, current.revision))
     } catch (error) {
-      note('apply-refused', { message: sanitizeMessage(error) })
+      if (!signal.aborted) note('apply-refused', { message: sanitizeMessage(error) })
       return { ok: false, reason: 'refused' }
     }
     // A choice made by hand is the user's: the receipt keeps later passes from replacing it.
     await provenanceStore.record([{ route, model, field: 'reasoningEfforts', value, source: { kind: 'manual' } }])
-    lastInspected = undefined
-    note('apply-reasoning', { preset: preset ?? 'custom' })
+    if (!signal.aborted) {
+      lastInspected = undefined
+      note('apply-reasoning', { preset: preset ?? 'custom' })
+    }
     return { ok: true, efforts: value }
   }
   let probing = false
@@ -496,17 +569,21 @@ export function apply(ctx, rawConfig) {
     if (!Array.isArray(profile?.models) || !profile.models.some((entry) => entry?.id === model)) return { ok: false, reason: 'not-found' }
     if ((profile.api ?? 'openai-completions') !== 'openai-completions') return { ok: false, reason: 'unsupported-api' }
     if (typeof profile.baseURL !== 'string' || !profile.baseURL.trim()) return { ok: false, reason: 'invalid-request' }
+    const { signal } = generation.controller
     probing = true
     try {
-      const target = await targetFor(profile)
-      const result = await probeModel({
+      const target = await waitWithSignal(targetFor(profile), signal)
+      signal.throwIfAborted()
+      const result = await waitWithSignal(probeModel({
         baseURL: target.baseURL, apiKey: target.apiKey, headers: target.headers, model,
-        timeoutMs: config.timeoutMs, signal: lifetime.signal,
-      })
+        timeoutMs: config.timeoutMs, signal,
+      }), signal)
+      signal.throwIfAborted()
       // Counts and verdicts only: no route, model, address or response text.
       note('probe-done', { ok: result.ok, verdict: result.verdict, reason: result.reason, requests: result.requests })
       return result
     } catch (error) {
+      if (signal.aborted) return cancelled()
       note('probe-failed', { message: sanitizeMessage(error) })
       return { ok: false, reason: 'failed' }
     } finally { probing = false }
@@ -520,8 +597,9 @@ export function apply(ctx, rawConfig) {
     disposed = true
     clearTimeout(timer)
     clearTimeout(startupTimer)
-    lifetime.abort(new Error('plugin disposed'))
+    generation.controller.abort(new Error('plugin disposed'))
     discoveryCache.clear()
+    inputDeclarations.clear()
     detachBridge?.()
     detachBridge = undefined
   })
@@ -529,18 +607,17 @@ export function apply(ctx, rawConfig) {
   // depended on the old values, and look at the saved providers once again.
   ctx.effect(() => settingsStore.subscribe((next, previous) => {
     if (disposed) return
+    const retired = generation
+    generation = createGeneration()
     config = next
-    reconfigure()
-    if (next.catalogUrl !== previous.catalogUrl || next.catalogTtlMs !== previous.catalogTtlMs) {
-      catalog = undefined
-      catalogLoadedAt = 0
-    }
-    if (next.openrouterUrl !== previous.openrouterUrl || next.litellmUrl !== previous.litellmUrl
-      || next.catalogTtlMs !== previous.catalogTtlMs) {
-      thirdParty = undefined
-      thirdPartyLoadedAt = 0
-    }
     lastInspected = undefined
+    queuedReason = undefined
+    clearTimeout(timer)
+    timer = undefined
+    discoveryCache.clear()
+    inputDeclarations.clear()
+    retired.controller.abort(new Error('detector settings changed'))
+    reconfigure()
     syncBridge()
     note('settings-changed', { changed: Object.keys(next).filter((key) => JSON.stringify(next[key]) !== JSON.stringify(previous[key])) })
     schedule('settings-changed')

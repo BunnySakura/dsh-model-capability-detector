@@ -53,7 +53,7 @@ test('third-party values need two agreeing sources', () => {
 
   const both = resolveTiered(empty, {
     openrouter: source('openrouter', body),
-    litellm: litellm({ 'model-x': { max_input_tokens: 128000, max_output_tokens: 8000, mode: 'chat', supports_vision: true } }),
+    litellm: litellm({ 'model-x': { context_window: 128000, max_output_tokens: 8000, mode: 'chat', supports_vision: true } }),
   }, 'model-x')
   assert.equal(both.status, 'resolved')
   assert.equal(both.safe.contextWindow, 128000)
@@ -67,7 +67,7 @@ test('third-party values need two agreeing sources', () => {
 test('a disagreeing third-party source blocks the value instead of picking one', () => {
   const answer = resolveTiered(empty, {
     openrouter: openrouter([{ id: 'vendor/model-y', context_length: 1000000 }]),
-    litellm: litellm({ 'model-y': { max_input_tokens: 200000, mode: 'chat' } }),
+    litellm: litellm({ 'model-y': { context_window: 200000, mode: 'chat' } }),
   }, 'model-y')
   assert.equal(answer.safe.contextWindow, undefined)
   assert.equal(answer.reasons.contextWindow, 'third-party-conflict')
@@ -117,9 +117,9 @@ const catalogAnswer = (value, kind = 'original-provider-mirror') => ({
 const providers = (model) => ({ route: { baseURL: 'https://x.test/v1', models: [model] } })
 const options = (extra) => ({ resolve: () => catalogAnswer(5000), allowedFields: ['contextWindow'], ...extra })
 
-test('merge order: channel API, then catalog, then API hints', () => {
+test('merge order: channel API, then catalog; input hints never fill total context', () => {
   const hint = new Map([['route', new Map([['m', { id: 'm', hints: { contextWindow: 1000 } }]])]])
-  assert.equal(mergeDetected(providers({ id: 'm' }), hint, false, { resolve: () => undefined, allowedFields: [] }).providers.route.models[0].contextWindow, 1000)
+  assert.equal(mergeDetected(providers({ id: 'm' }), hint, false, { resolve: () => undefined, allowedFields: [] }).providers.route.models[0].contextWindow, undefined)
   assert.equal(mergeDetected(providers({ id: 'm' }), hint, false, options()).providers.route.models[0].contextWindow, 5000, 'catalog outranks a hint')
   const api = new Map([['route', new Map([['m', { id: 'm', contextWindow: 2000, hints: { contextWindow: 1000 } }]])]])
   assert.equal(mergeDetected(providers({ id: 'm' }), api, false, options()).providers.route.models[0].contextWindow, 2000, 'API outranks catalog')
@@ -173,7 +173,7 @@ test('third-party sources load independently, cache, and tolerate one failure', 
     calls++
     if (String(url).includes('openrouter')) return Response.json({ data: [{ id: 'v/m', context_length: 1000 }] })
     if (failLitellm) throw new Error('offline')
-    return Response.json({ m: { max_input_tokens: 1000, mode: 'chat' } })
+    return Response.json({ m: { context_window: 1000, mode: 'chat' } })
   }
   try {
     const first = await loadThirdParty({ homePath: home, ttlMs: 60000, timeoutMs: 1000 })
@@ -198,7 +198,7 @@ test('a configured mirror is requested instead of the default, and caches do not
     if (String(url).includes('openrouter') || String(url).includes('or-mirror')) {
       return Response.json({ data: [{ id: 'v/m', context_length: 1000 }] })
     }
-    return Response.json({ m: { max_input_tokens: 1000, mode: 'chat' } })
+    return Response.json({ m: { context_window: 1000, mode: 'chat' } })
   }
   const urls = { openrouter: 'https://or-mirror.example.test/models', litellm: 'https://ll-mirror.example.test/table.json' }
   try {
@@ -224,7 +224,7 @@ test('a snapshot written without an address key still belongs to the default add
   const original = globalThis.fetch
   globalThis.fetch = async (url) => (String(url).includes('openrouter')
     ? Response.json({ data: [{ id: 'v/m', context_length: 1000 }] })
-    : Response.json({ m: { max_input_tokens: 1000, mode: 'chat' } }))
+    : Response.json({ m: { context_window: 1000, mode: 'chat' } }))
   try {
     await loadThirdParty({ homePath: home, ttlMs: 60000, timeoutMs: 1000 })
     const path = join(home, 'cache', 'model-capability-detector', 'thirdparty.json')
@@ -278,7 +278,7 @@ test('the larger agreeing group wins; exact ties and non-numbers stay strict', (
 test('a small spread between sources no longer blocks the value', () => {
   const answer = resolveTiered(empty, {
     openrouter: openrouter([{ id: 'v/model-s', context_length: 65536 }]),
-    litellm: litellm({ 'model-s': { max_input_tokens: 65535, mode: 'chat' } }),
+    litellm: litellm({ 'model-s': { context_window: 65535, mode: 'chat' } }),
   }, 'model-s')
   assert.equal(answer.safe.contextWindow, 65535)
   assert.equal(answer.sources.contextWindow.kind, 'third-party-consensus')
@@ -290,7 +290,7 @@ test('two sources outvote a third that disagrees', () => {
   })))
   const answer = resolveTiered(catalog, {
     openrouter: openrouter([{ id: 'v/model-t', context_length: 1000000 }]),
-    litellm: litellm({ 'model-t': { max_input_tokens: 200000, mode: 'chat' } }),
+    litellm: litellm({ 'model-t': { context_window: 200000, mode: 'chat' } }),
   }, 'model-t')
   assert.equal(answer.safe.contextWindow, 200000, 'litellm and models.dev agree against the 1M beta figure')
   assert.deepEqual(answer.sources.contextWindow.sources.sort(), ['litellm', 'models_dev'])
@@ -298,9 +298,9 @@ test('two sources outvote a third that disagrees', () => {
 
 test('rows of one source that spread within tolerance vote as one value', () => {
   const lookup = litellm({
-    'dashscope/model-u': { max_input_tokens: 258048, mode: 'chat' },
-    'novita/model-u': { max_input_tokens: 262144, mode: 'chat' },
-    'deepinfra/model-u': { max_input_tokens: 256000, mode: 'chat' },
+    'dashscope/model-u': { context_window: 258048, mode: 'chat' },
+    'novita/model-u': { context_window: 262144, mode: 'chat' },
+    'deepinfra/model-u': { context_window: 256000, mode: 'chat' },
   })
   assert.equal(voteFor(lookup, 'model-u').context, 256000)
 })

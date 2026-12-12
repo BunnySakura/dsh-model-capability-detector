@@ -629,6 +629,138 @@ test('look-up resolves a pinned model, honours aliases and rejects bad input', a
   assert.equal((await call(routes, { action: 'nope' })).status, 400)
 })
 
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+async function saveDetectorSettings(routes, set) {
+  const settings = routes.get('/api/model-capability-detector/settings')
+  const url = 'https://local.test/s'
+  const { revision } = await (await settings.fetch(new Request(url))).json()
+  const saved = await settings.fetch(new Request(url, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-model-capability-detector': '1' },
+    body: JSON.stringify({ revision, set }),
+  }))
+  assert.equal(saved.status, 200)
+}
+
+test('disabling and re-enabling retires a pending listing even if fetch ignores abort', { timeout: 5000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mcd-generation-listing-'))
+  const routes = new Map()
+  const { ctx, state, cleanups } = createHarness({ homePath: home, routes })
+  const oldRequest = deferred()
+  const oldReply = deferred()
+  const original = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async (_url, { signal }) => {
+    if (++calls === 1) {
+      oldRequest.resolve(signal)
+      return oldReply.promise
+    }
+    return Response.json({ data: [{ id: 'alpha', context_length: 42 }] })
+  }
+  try {
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 60000, catalogFallback: false })
+    const stale = call(routes, { action: 'rescan' })
+    const signal = await oldRequest.promise
+    await saveDetectorSettings(routes, { enabled: false })
+    assert.equal(signal.aborted, true)
+    assert.deepEqual(await (await stale).json(), { ok: false, reason: 'disabled' })
+    assert.equal(state.writes.length, 0)
+    await saveDetectorSettings(routes, { enabled: true })
+    assert.equal((await (await call(routes, { action: 'rescan' })).json()).ok, true)
+    assert.equal(state.providers['example-route'].models[0].contextWindow, 42)
+    oldReply.resolve(Response.json(listing))
+    await settle()
+    assert.equal(state.writes.length, 1)
+    assert.equal(calls, 2)
+  } finally {
+    oldReply.resolve(Response.json(listing))
+    cleanups.forEach((fn) => fn())
+    globalThis.fetch = original
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('a late Host write acknowledgement does not publish a receipt after disabling', { timeout: 5000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mcd-generation-receipt-'))
+  const routes = new Map()
+  const { ctx, state, logs, cleanups } = createHarness({ homePath: home, routes })
+  const admitted = deferred()
+  const acknowledge = deferred()
+  const update = ctx.settings.update
+  ctx.settings.update = async (...args) => {
+    await update(...args)
+    admitted.resolve()
+    await acknowledge.promise
+  }
+  const stub = stubFetch(listing)
+  try {
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 0, catalogFallback: false, logging: true })
+    const scan = call(routes, { action: 'rescan' })
+    await admitted.promise
+    assert.equal(state.writes.length, 1, 'the Host already accepted the profile write')
+    await saveDetectorSettings(routes, { enabled: false })
+    acknowledge.resolve()
+    assert.deepEqual(await (await scan).json(), { ok: false, reason: 'disabled' })
+    await assert.rejects(readFile(join(home, 'cache', 'model-capability-detector', 'provenance.json')), { code: 'ENOENT' })
+    assert.equal(logs.some(({ message }) => message.includes('detected capabilities')), false)
+    assert.equal(state.writes.length, 1)
+  } finally {
+    acknowledge.resolve()
+    cleanups.forEach((fn) => fn())
+    stub.restore()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('a retired catalog reply cannot surface in the new generation or clear its shared pending load', { timeout: 5000 }, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mcd-generation-catalog-'))
+  const routes = new Map()
+  const { ctx, cleanups } = createHarness({ homePath: home, routes })
+  const oldRequest = deferred()
+  const newRequest = deferred()
+  const oldReply = deferred()
+  const newReply = deferred()
+  const original = globalThis.fetch
+  const urls = []
+  const catalog = (context) => Response.json({ mirror: { models: { alpha: { id: 'alpha', limit: { context } } } } })
+  globalThis.fetch = async (url, { signal }) => {
+    urls.push(url)
+    if (url === 'https://old.test/catalog') { oldRequest.resolve(signal); return oldReply.promise }
+    assert.equal(url, 'https://new.test/catalog')
+    newRequest.resolve(signal)
+    return newReply.promise
+  }
+  const lookup = () => call(routes, { action: 'lookup', model: 'alpha' })
+  try {
+    apply(ctx, { startupDelayMs: 3600000, debounceMs: 60000, catalogNumericStrategy: 'minimum', catalogUrl: 'https://old.test/catalog' })
+    const stale = lookup()
+    const signal = await oldRequest.promise
+    await saveDetectorSettings(routes, { catalogUrl: 'https://new.test/catalog' })
+    assert.equal(signal.aborted, true)
+    assert.deepEqual(await (await stale).json(), { ok: false, reason: 'settings-changed' })
+    const fresh = lookup()
+    await newRequest.promise
+    oldReply.resolve(catalog(1000))
+    await settle()
+    const shared = lookup()
+    newReply.resolve(catalog(2000))
+    for (const result of await Promise.all([fresh, shared, lookup()])) {
+      assert.equal((await result.json()).fields.contextWindow.value, 2000)
+    }
+    assert.deepEqual(urls, ['https://old.test/catalog', 'https://new.test/catalog'])
+  } finally {
+    oldReply.resolve(catalog(1000))
+    newReply.resolve(catalog(2000))
+    cleanups.forEach((fn) => fn())
+    globalThis.fetch = original
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('rescan runs a pass on demand and reports a disabled plugin', async () => {
   const stub = stubFetch(listing)
   const routes = new Map()

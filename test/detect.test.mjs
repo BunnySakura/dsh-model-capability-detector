@@ -106,6 +106,22 @@ test('efforts dict follows pi-ai escalation order and drops off-only models', ()
   assert.equal(effortsFromLevels(new Set(['off'])), undefined)
 })
 
+test('channel effort labels preserve their wire spelling and abstain on ambiguous mappings', () => {
+  const parse = (reasoning_efforts) => detectReasoning({ reasoning_efforts })
+  assert.deepEqual(parse({ enum: ['mid', 'ultra'] }), { medium: 'mid', max: 'ultra' })
+  assert.deepEqual(parse({ off: null, low: true, high: false, max: 'ultra' }), { off: null, low: 'low', max: 'ultra' })
+  assert.deepEqual(parse({ off: 'none', max: 'vendor-max' }), { off: 'none', max: 'vendor-max' })
+  assert.deepEqual(parse(['ultra', 'max', 'mid', 'mid']), { medium: 'mid' })
+  assert.equal(parse(['none', 'mid', 'medium']), undefined)
+  assert.equal(parse({ medium: 'x'.repeat(65), high: 'bad\nvalue' }), undefined)
+})
+
+test('unsupported listing protocols are not treated as OpenAI', () => {
+  for (const api of ['google-generative-ai', 'unknown']) {
+    assert.throws(() => listingUrl('https://api.example/v1', api), /unsupported/)
+  }
+})
+
 test('image input is read from modality lists, flags, and the modality string', () => {
   assert.deepEqual(detectInput({ architecture: { input_modalities: ['text', 'image', 'file'] } }), [
     'text',
