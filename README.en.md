@@ -21,11 +21,18 @@ https://github.com/BunnySakura/dsh-model-capability-detector
 
 To pin a version, append `#<tag>`, for example `#1.4.0`; the tag must already exist on GitHub. A local directory (absolute path) or a `.tgz` archive also works. Installation affects every session in the current profile.
 
-Node.js 20.3.0 or later and a DSH version satisfying the package's declared requirements are needed. No build step runs and no install scripts execute.
+Starting with 1.8.2, the plugin supports DSH `0.3.0-rc.2` and later `0.3.x` releases and retains its previous `0.2.x` compatibility range. The plugin requires Node.js 20.3.0 or later. Your runtime must also meet the Node.js requirements of your DSH release. No build step runs and no install scripts execute.
 
 ## Settings
 
-Open the Plugins page and enter this plugin's detail page. Every option is there, and a save applies immediately; only the startup delay waits for the next start. **Reset** returns a field to its default.
+Open **Plugins → Model Capability Detector**.
+
+- **Overview** reads saved settings locally. Search for a channel or model, filter incomplete entries, and expand a model to see sources. Suggestions count as gaps until saved.
+- **Look up** checks a model name and an optional channel ID against aliases and public sources.
+- **Settings** opens with common options expanded. Switching sections preserves edits. Restoring defaults takes effect when you save.
+- **Updates** lets you check for new versions and configure startup checks.
+
+Saved changes take effect immediately except for the startup delay, which applies at the next start.
 
 You can also give the plugin a `config` in your profile's `cordis.patch.yml`. Precedence, lowest to highest: built-in defaults, `config`, values saved on the settings page. Saved values live in `$DSH_HOME/model-capability-detector/settings.json` and contain only the options below, never secrets.
 

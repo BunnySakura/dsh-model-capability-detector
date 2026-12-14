@@ -453,7 +453,7 @@ export function apply(ctx, rawConfig) {
       ...field === 'reasoningEfforts' && answer.reasoningSupport !== undefined ? { support: answer.reasoningSupport.state } : {},
     })
   const cancelled = () => ({ ok: false, reason: disposed || config.enabled === false ? 'disabled' : 'settings-changed' })
-  const buildReport = async () => {
+  const buildReport = async ({ localOnly = false } = {}) => {
     if (disposed) return cancelled()
     const owner = generation
     const { signal } = owner.controller
@@ -461,7 +461,7 @@ export function apply(ctx, rawConfig) {
     if (current === undefined) return { ok: false, reason: 'settings-unavailable' }
     const receiptFor = await provenanceStore.load(current.providers)
     if (signal.aborted) return cancelled()
-    const blank = Object.values(current.providers).some((profile) => Array.isArray(profile?.models)
+    const blank = !localOnly && Object.values(current.providers).some((profile) => Array.isArray(profile?.models)
       && profile.models.some((model) => typeof model?.id === 'string' && FIELDS.some((field) => !configured(model[field]))))
     const sources = blank ? await reportSources(owner) : { lookup: toLookup(undefined), third: undefined }
     if (signal.aborted) return cancelled()
@@ -472,14 +472,15 @@ export function apply(ctx, rawConfig) {
       const models = []
       for (const model of profile.models) {
         if (typeof model?.id !== 'string') continue
-        const answer = FIELDS.some((field) => !configured(model[field])) ? answerFor(lookup, third, model.id, route) : undefined
+        const answer = !localOnly && FIELDS.some((field) => !configured(model[field])) ? answerFor(lookup, third, model.id, route) : undefined
         const fields = {}
         for (const field of FIELDS) {
           if (configured(model[field])) {
             const receipt = receiptFor(route, model.id, field)
             const written = receipt !== undefined && sameValue(receipt.value, model[field])
             fields[field] = { state: 'set', value: model[field], tier: written ? tierOf(receipt.source) : 'manual', ...(written ? { scope: scopeOf(receipt.source) } : {}) }
-          } else if (config.catalogFallback === false) fields[field] = { state: 'empty', reason: 'catalog-disabled' }
+          } else if (localOnly) fields[field] = { state: 'empty', reason: 'not-checked' }
+          else if (config.catalogFallback === false) fields[field] = { state: 'empty', reason: 'catalog-disabled' }
           else if (!catalogFields.includes(field)) fields[field] = { state: 'empty', reason: 'field-disabled' }
           else fields[field] = summarize(answer, field)
         }
@@ -491,7 +492,7 @@ export function apply(ctx, rawConfig) {
       routes.push({ route, api: profile.api ?? 'openai-completions', models })
     }
     return {
-      ok: true, generatedAt: new Date().toISOString(), strategy: config.catalogNumericStrategy, routes,
+      ok: true, localOnly, generatedAt: new Date().toISOString(), strategy: config.catalogNumericStrategy, routes,
       probeEnabled: config.probeEnabled === true, preset: config.reasoningPreset ?? 'none', presets: describePresets(),
     }
   }
@@ -628,7 +629,7 @@ export function apply(ctx, rawConfig) {
   }))
   ctx.on('settings/document-updated', (ns) => { if (ns === config.settingsNs) schedule('settings-document-updated') })
   ctx.on('app-boot/config-reload', () => schedule('config-reload'))
-  const loader = ctx.root?.loader ?? ctx.get('loader')
+  const loader = ctx.get('loader')
   const settle = typeof loader?.await === 'function' ? Promise.resolve(loader.await()).catch(() => {}) : Promise.resolve()
   void settle.then(() => {
     if (disposed) return

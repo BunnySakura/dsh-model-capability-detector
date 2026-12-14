@@ -165,7 +165,7 @@ test('bundle page card saves through the settings route and updates through the 
       }
       return Response.json(snapshot())
     }
-    return Response.json({ status: 'checked', ...readRelease({ tag_name: 'v1.5.0', draft: false, prerelease: false, body: 'notes' }, '1.4.0') })
+    return Response.json({ status: 'checked', ...readRelease({ tag_name: 'v1.5.0', draft: false, prerelease: false, body: init.method === 'POST' ? 'notes' : '   ' }, '1.4.0') })
   }
   globalThis.fetch = stub
   const flatten = (node) => !node || typeof node !== 'object' ? [] : [node, ...(node.children ?? []).flatMap(flatten)]
@@ -190,6 +190,12 @@ test('bundle page card saves through the settings route and updates through the 
     const render = () => { cursor = 0; return page.type(page.props) }
     render(); await tick()
     let nodes = flatten(render())
+    assert.equal(nodes[0].props.style.width, '100%')
+    assert.equal(nodes[0].props.style.maxWidth, undefined)
+    const external = nodes.filter((node) => node.type === 'a' && node.children.includes('releaseExternal'))
+    assert.equal(external.length, 1)
+    assert.equal(external[0].props.href, 'https://github.com/BunnySakura/dsh-model-capability-detector/releases/tag/v1.5.0')
+    assert.equal(nodes.some((node) => node.type === 'summary' && node.children.includes('release')), false)
     assert.ok(nodes.some((node) => node.children?.includes('Detection')))
     assert.ok(nodes.some((node) => node.children?.includes('Online updates')))
     const limit = nodes.find((node) => node.props?.['data-config-key'] === 'timeoutMs')
@@ -207,6 +213,11 @@ test('bundle page card saves through the settings route and updates through the 
     await nodes.find((node) => node.type === 'button' && node.children.includes('Check for updates')).props.onClick()
     await tick()
     nodes = flatten(render())
+    assert.equal(nodes.some((node) => node.type === 'a' && node.props.href === external[0].props.href), false)
+    const notes = nodes.filter((node) => node.type === 'summary' && node.children.includes('release'))
+    assert.equal(notes.length, 1)
+    assert.ok(notes[0].children.includes(' · 1.5.0'))
+    assert.ok(nodes.some((node) => node.type === 'pre' && node.children.includes('notes')))
     nodes.find((node) => node.type === 'button' && node.children.includes('Update this plugin')).props.onClick()
     nodes = flatten(render())
     await nodes.find((node) => node.type === 'button' && node.children.includes('Confirm update')).props.onClick()
@@ -352,13 +363,18 @@ test('the report offers a preset and a probe only where no level is known', asyn
     assert.equal(button(nodes, 'probe').length, 1, 'only the chat route can be probed')
     assert.ok(nodes.some((node) => node.children?.includes('supportyes')), 'what the sources say about reasoning is shown')
 
-    await button(nodes, 'presetApply')[0].props.onClick()
+    const applying = button(nodes, 'presetApply')[0].props.onClick()
+    assert.equal(button(flatten(render()), 'applying').length, 1)
+    assert.equal(button(flatten(render()), 'probing').length, 0)
+    await applying
     await tick()
     assert.deepEqual(posts[0], { action: 'apply-reasoning', route: 'chat', model: 'blank', preset: 'openai' }, 'the first preset is pre-selected')
     nodes = flatten(render())
     assert.ok(nodes.some((node) => node.children?.includes('applyDone')))
 
-    await button(nodes, 'probe')[0].props.onClick()
+    const probing = button(nodes, 'probe')[0].props.onClick()
+    assert.equal(button(flatten(render()), 'probing').length, 1)
+    await probing
     await tick()
     assert.deepEqual(posts.at(-1), { action: 'probe', route: 'chat', model: 'blank' })
     nodes = flatten(render())
@@ -367,9 +383,11 @@ test('the report offers a preset and a probe only where no level is known', asyn
     await tick()
     assert.deepEqual(posts.at(-1), { action: 'apply-reasoning', route: 'chat', model: 'blank', efforts: { off: null, low: 'low', high: 'high' } })
 
+    report.routes[0].models[0].fields.reasoningEfforts = { state: 'set', value: { high: 'high' } }
     report.probeEnabled = false
     await button(flatten(render()), 'reportLoad')[0].props.onClick()
     await tick()
+    assert.ok(flatten(render()).some((node) => node.children.includes('applyDone')), 'feedback survives the refreshed field')
     assert.equal(button(flatten(render()), 'probe').length, 0, 'no probe button unless the setting is on')
   } finally { globalThis.fetch = originalFetch }
 })

@@ -6,7 +6,7 @@
 
 - Node.js 20.3.0 或更高（用到 `AbortSignal.any`）。
 - 无运行时依赖，也无构建步骤，仓库根目录就是可安装的包。
-- 对 `@deepseek-ai/cordis`、`@deepseek-ai/dsh` 只声明 peer 依赖，版本范围见 `package.json`。
+- DSH 优先检查 `package.json` 的 `engines.dsh`。更新兼容范围时，同步修改 `peerDependencies` 中的 `@deepseek-ai/dsh`，并保留已验证的预发布版本后缀。`@deepseek-ai/cordis` 仍为 peer 依赖。
 
 ## 测试
 

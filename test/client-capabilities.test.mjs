@@ -5,9 +5,9 @@ import { runInNewContext } from 'node:vm'
 
 // Same hook/event fixture as updates.test.mjs: exercises callbacks and requests,
 // not a visual renderer or a preview of the running Harness page.
-async function mount({ reportFails = false } = {}) {
-  let definition, Component, cursor = 0, reportReads = 0
-  const hooks = [], effects = [], posts = []
+async function mount({ reportFails = false, dryRun = false } = {}) {
+  let definition, Component, cursor = 0
+  const hooks = [], effects = [], posts = [], views = []
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) { const slot = cursor++; if (!(slot in hooks)) hooks[slot] = initial; return [hooks[slot], (next) => { hooks[slot] = typeof next === 'function' ? next(hooks[slot]) : next }] },
@@ -28,14 +28,17 @@ async function mount({ reportFails = false } = {}) {
     if (body) posts.push(body)
     if (path.endsWith('/settings')) {
       if (body) Object.assign(effective, body.set)
-      return Response.json({ ok: true, revision: 'r', writable: true, fields, effective, defaults: { modelAliases: {}, routeModelAliases: {} }, overrides: effective })
+      return Response.json({ ok: true, revision: 'r', writable: true, fields, effective: { ...effective, dryRun }, defaults: { modelAliases: {}, routeModelAliases: {} }, overrides: effective })
     }
     if (path.endsWith('/detector')) {
       if (body?.action === 'rescan') return Response.json({ ok: true })
       if (body?.action === 'lookup') return Response.json({ ok: true, ...model, model: body.model, status: 'resolved' })
-      reportReads++
+      const view = new URL(url).searchParams.get('view')
+      views.push(view)
       if (reportFails) return Response.json({ ok: false }, { status: 500 })
-      return Response.json({ ok: true, routes: [{ route: 'RouteA', models: [model] }] })
+      const full = { ...model, id: 'complete', fields: { ...model.fields, reasoningEfforts: info(false, 'model-spec') } }
+      const partial = view === 'local' ? model : { ...model, fields: { ...model.fields, reasoningEfforts: { state: 'found', value: { high: 'high' } } } }
+      return Response.json({ ok: true, localOnly: view === 'local', routes: [{ route: 'RouteA', models: [partial, full] }] })
     }
     return Response.json({ status: 'unchecked' })
   }
@@ -50,7 +53,7 @@ async function mount({ reportFails = false } = {}) {
   const flatten = (node) => !node || typeof node !== 'object' ? [] : [node, ...(node.children ?? []).flatMap(flatten)]
   const render = () => { cursor = 0; return flatten(page.type(page.props)) }
   render(); await new Promise((resolve) => setImmediate(resolve))
-  return { render, posts, dictionaries, reads: () => reportReads,
+  return { render, posts, dictionaries, views,
     control: (nodes, key) => nodes.find((node) => node.props['data-config-key'] === key),
     button: (nodes, key) => nodes.find((node) => node.type === 'button' && node.children.includes(key)),
   }
@@ -85,10 +88,59 @@ test('route aliases preserve text through failed validation and reset/discard re
   assert.equal(page.control(page.render(), 'routeModelAliases').props.value, 'RouteA | deployment = canonical-a')
 })
 
+test('the four localized menu buttons each expose just their own panel', async () => {
+  const page = await mount()
+  for (const key of ['overview', 'lookupPage', 'preferences', 'versions']) {
+    for (const locale of ['en', 'zh']) assert.ok(page.dictionaries[locale][key])
+    page.button(page.render(), key).props.onClick()
+    const sections = page.render().filter((node) => node.type === 'section' && node.props.hidden === false)
+    assert.deepEqual(sections.map((node) => node.props['aria-label']), [key])
+  }
+  assert.deepEqual(page.views, ['local'])
+  assert.equal(page.posts.length, 0)
+})
+
+test('overview loads only the saved snapshot, keeps drafts across pages and filters by model or channel', async () => {
+  const page = await mount()
+  assert.deepEqual(page.views, ['local'])
+  assert.equal(page.posts.length, 0)
+  const active = () => page.render().find((node) => node.props['aria-pressed'] === true).children[0]
+  const select = (key) => page.button(page.render(), key).props.onClick()
+  assert.equal(active(), 'overview')
+  const counts = page.render().filter((node) => node.props['data-metric']).map((node) => node.children[1].children[0])
+  assert.deepEqual(counts, ['1', '2', '1', '1'])
+  const search = (value) => page.render().find((node) => node.props.type === 'search').props.onChange({ currentTarget: { value } })
+  const has = (label) => page.render().some((node) => node.children.includes(label))
+  search('ROUTEA'); assert.ok(has('deployment'))
+  search('other'); assert.ok(has('noResults'))
+  search('dep'); assert.ok(has('deployment')); assert.ok(!has('complete'))
+  search(''); assert.ok(has('complete'))
+  page.render().find((node) => node.props['aria-label'] === 'showGaps').props.onChange({ currentTarget: { checked: true } })
+  assert.ok(has('deployment')); assert.ok(!has('complete'))
+  select('preferences')
+  assert.equal(active(), 'preferences')
+  page.control(page.render(), 'modelAliases').props.onChange({ currentTarget: { value: 'draft = one' } })
+  select('lookupPage'); select('versions'); select('preferences')
+  assert.equal(page.control(page.render(), 'modelAliases').props.value, 'draft = one')
+  assert.equal(page.posts.length, 0)
+  select('overview')
+  await select('reportLoad')
+  assert.deepEqual(page.views, ['local', null])
+  assert.ok(has('deployment'), 'suggested reasoning is still a gap until saved')
+  assert.ok(has('high') && has(' · foundValue'))
+})
+
+test('preview mode labels a rescan as read-only and reports the remaining gaps', async () => {
+  const page = await mount({ dryRun: true })
+  assert.ok(page.render().some((node) => node.children.includes('previewNote')))
+  await page.button(page.render(), 'rescan').props.onClick()
+  assert.ok(page.render().some((node) => node.children.includes('previewDone') && node.children.includes(' · missingCount 1')))
+})
+
 test('rescan refreshes the report and displays scopes, independent input limits and warnings', async () => {
   const page = await mount()
   await page.button(page.render(), 'rescan').props.onClick()
-  assert.equal(page.reads(), 1)
+  assert.deepEqual(page.views, ['local', null])
   const nodes = page.render()
   const text = nodes.flatMap((node) => node.children.filter((child) => typeof child === 'string')).join('\n')
   for (const expected of ['channel-declared', 'model-spec', 'unconfirmed', 'inputLimit: 80000', 'output-exceeds-context', 'rescanDone']) assert.ok(text.includes(expected), expected)

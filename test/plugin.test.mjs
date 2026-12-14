@@ -497,6 +497,8 @@ test('unloading before loader settlement prevents a late startup pass', async ()
   let finish
   const loader = { await: () => new Promise((resolve) => { finish = resolve }) }
   const { ctx, state, cleanups } = createHarness({ loader })
+  // Cordis 4.2 rejects direct access to services outside the plugin injection list.
+  Object.defineProperty(ctx, 'root', { get() { throw new Error('cannot get property root without inject') } })
   const stub = stubFetch(listing)
   try {
     apply(ctx, { startupDelayMs: 0 })
@@ -596,6 +598,24 @@ const call = (routes, input) => {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-model-capability-detector': '1' }, body: JSON.stringify(input),
   }))
 }
+
+test('local overview reads configured values without resolving missing fields or calling public sources', async () => {
+  const routes = new Map()
+  const { ctx, state, cleanups } = createHarness({ routes })
+  const stub = stubFetch(listing)
+  try {
+    apply(ctx, { startupDelayMs: 3600000 })
+    const response = await routes.get(DETECTOR).fetch(new Request('https://local.test/d?view=local'))
+    const report = await response.json()
+    assert.equal(report.localOnly, true)
+    const [alpha, beta] = report.routes[0].models
+    assert.equal(alpha.fields.contextWindow.reason, 'not-checked')
+    assert.equal(beta.fields.contextWindow.value, 1234)
+    assert.equal(beta.fields.contextWindow.state, 'set')
+    assert.equal(stub.calls.length, 0)
+    assert.equal(state.writes.length, 0)
+  } finally { cleanups.forEach((fn) => fn()); stub.restore() }
+})
 
 test('the detection report names source and reason per field and never exposes the endpoint', async () => {
   const routes = new Map()
