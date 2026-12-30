@@ -12,13 +12,13 @@
 
 | 等级 | 来源种类 | 说明 |
 |---|---|---|
-| 99 | `manual` | 你在设置页里手动套用的值，插件永远不替换 |
+| 99 | `manual` | 在设置页手动套用的值，不参与自动升级 |
 | 7 | `channel-api` | 渠道模型列表里含义明确的字段 |
 | 6 | `official-verified` | 内置、逐项核验过的原厂规格 |
 | 5 | `original-provider-mirror` | models.dev 中带原厂文档域名的原厂记录 |
 | 4 | `official-sibling` | 无快照后缀的名字，从同一厂商带日期快照的原厂记录推断，仅限推理等级 |
 | 3 | `third-party-consensus` | OpenRouter、LiteLLM、models.dev 中至少两家一致的值 |
-| 2 | `api-hint` | `max_input_tokens`、`max_tokens` 这类含义不明的字段 |
+| 2 | `api-hint` | `maxTokens`、`max_tokens` 等输出参考值；输入上限不参与写入 |
 | 1 | `preset` | 来源一致认为模型会推理、却没有等级时，按 `reasoningPreset` 填入的预设，仅限推理等级 |
 | 0 | `legacy-catalog` | 旧版 `minimum`、`consensus` 策略得到的目录值 |
 
@@ -31,21 +31,21 @@
 | 字段 | 认可的 API 字段 |
 |---|---|
 | `contextWindow` | `contextWindow`、`context_window`、`context_length`、`contextLength`、`max_context_length`、`max_model_len`、`limit.context`、`top_provider.context_length`、`capabilities.context_window` |
-| `maxTokens` | `maxOutputTokens`、`max_output_tokens`、`max_completion_tokens`、`limit.output`、`top_provider.max_completion_tokens`、`capabilities.max_output_tokens` |
-| `input` | `architecture.input_modalities`、`input_modalities`、`modalities.input`、`input`、`supported_modalities`、`capabilities.vision` 等布尔标志，以及 `text+image->text` 这类字符串 |
-| `reasoningEfforts` | `reasoning.supported_efforts`、`reasoning_efforts`、`thinking_levels`、`parameters.reasoning_effort.enum` 等 |
+| `maxTokens` | `maxOutputTokens`、`outputTokenLimit`、`max_output_tokens`、`max_completion_tokens`、`limit.output`、`top_provider.max_completion_tokens`、`capabilities.max_output_tokens` |
+| `input` | `architecture.input_modalities`、`input_modalities`、`inputModalities`、`modalities.input`、`input`、`supported_modalities`、`capabilities.vision`、`capabilities.image_input.supported` 等，以及 `text+image->text` 这类字符串 |
+| `reasoningEfforts` | `reasoning.supported_efforts`、`reasoning_efforts`、`reasoningEfforts`、`supported_reasoning_efforts`、`thinking_levels`、`parameters.reasoning_effort.enum`、`capabilities.effort.<档位>.supported` 等 |
 
 模态字符串只解析箭头左侧，不把图片输出当成识图。
 
 渠道推理等级的字典键是 DSH 可选档位，值是发给渠道的参数。例如 `['mid', 'ultra']` 会生成 `{ medium: 'mid', max: 'ultra' }`。若同一份枚举同时列出 `max` 和 `ultra`，它们都对应 `max` 档位，但发送值不同，插件会跳过这一档。其他无歧义的档位仍可使用。
 
-枚举里的 `none` 对应 `off: null`（不发送参数）；渠道字典若明确给出 `off: 'none'`，则保留该发送值。只识别到关闭档位时写 `reasoningEfforts: false`。仅声明支持推理、未列出等级时，默认不生成等级。
+仅声明 `capabilities.thinking.supported: true` 不等于披露了推理档位。只识别到关闭档位时写 `reasoningEfforts: false`。若渠道字典明确给出 `off: 'none'`，则保留该发送值。`off: null` 由适配器按协议处理关闭指令；在没有专用 `thinkingFormat` 的 `openai-completions` 上，它表示省略 `reasoning_effort`，不同于显式发送 `"none"`。
 
 ### 容量冲突
 
 导入草稿和后台写回都在选出各字段的候选值后检查 `maxTokens ≤ contextWindow`。例如，已有窗口为 4096 时，不会自动补入 8192 的最大输出。两项新值相互冲突且无法判断该舍弃哪一项时，两项都跳过。被跳过的值不会进入变更计划或来源回执，也不影响识图和推理等级。若已有两项数值本就冲突，即使开启 `overwrite` 也保留原值，供用户在报告中核对。
 
-`max_input_tokens` 单独记为输入上限提示，不写成 `contextWindow`，也不与输出机械相加。`max_tokens` 的含义因渠道而异，只作为输出参考值，等级 2。
+`max_input_tokens`、`inputTokenLimit` 单独记为输入上限提示，不写成 `contextWindow`，也不与输出机械相加。`max_tokens` 的含义因渠道而异，只作为输出参考值，等级 2。
 
 ## 原厂记录
 
@@ -76,7 +76,7 @@
 
 ### 推理等级为什么常常是空的
 
-`reasoningEfforts` 要的是「等级名加发送值」。能给出它的只有渠道列表、原厂记录和同系快照推断。第三方来源不给等级，因为各家转售商对同一个模型写出的等级互相矛盾。大量模型的原厂记录也只写了开关或 token 预算，没有等级，例如智谱 17 个推理模型里 13 个只有开关。
+`reasoningEfforts` 要的是「等级名加发送值」。默认策略只采纳渠道列表、原厂记录和同系快照推断给出的档位。第三方来源的推理开关或 token 预算不能证明渠道接受哪些等级。
 
 DSH 对没有 `reasoningEfforts` 的模型，取内置目录里同名模型的设置，找不到就当作不推理，界面不提供等级选项，也不发送推理参数。
 
@@ -89,14 +89,14 @@ DSH 对没有 `reasoningEfforts` 的模型，取内置目录里同名模型的�
 
 [data/presets.json](../data/presets.json) 里是几套完整的 `reasoningEfforts`：`openai`（low/medium/high）、`extended`（再加 xhigh）、`deepseek`（low/high/max）、`toggle`（只有开和关）。预设是对渠道可接受取值的猜测，所以：
 
-- 默认不自动套用。`reasoningPreset` 设成某一套后，只有在「来源认为模型会推理」且没有任何等级来源、原厂记录之间也没有分歧时才填，来源档位是 `preset`，等级最低，之后出现任何真实来源都会升级替换。
+- 默认不自动套用。设定 `reasoningPreset` 后，需要渠道给出支持推理的提示，或目录判断支持推理；还要求没有明确等级、没有原厂档位分歧，目录也未判定不支持推理。预设的来源是 `preset`，有更可靠的等级时可以升级替换。
 - 换一套预设就是换一个默认值。之前那套预设填进去、且值没被改过的行，会改用新的一套，并在日志里记成一次升级（`preset → preset`）。真正的来源仍然优先，手动套用的值仍然不动。改回「不套用」不会删除已经填入的等级。
-- 在检测报告里，对没有等级的模型可以手动选一套套用。手动套用的来源档位是 `manual`，永远不会被替换。
+- 在检测报告里，对没有等级的模型可以手动选一套套用。手动套用的来源档位是 `manual`，不会被自动升级；主动开启 `overwrite` 会绕过已有值保护。
 - DSH 会把 `high` 这样的值作为 `reasoning_effort` 发给网关。DSH 认得的网关（DeepSeek、智谱、Together、OpenRouter 等）会自动换成各自的参数格式；其他自定义网关统一走 `reasoning_effort`。通义千问等需要 `enable_thinking` 的网关，要靠 DSH 的 `compat.thinkingFormat`，本插件不设置它。
 
 ### 探测请求
 
-默认关闭。打开 `probeEnabled` 后，报告里 OpenAI 兼容对话渠道的模型会出现「探测渠道」按钮。一次探测发约 8 个极小的对话请求（计费，每个最多 256 个输出 token），固定提示词，只报告状态，不返回提示、回答、地址或密钥：
+默认关闭。打开 `probeEnabled` 后可对 OpenAI 兼容对话渠道执行探测；仅预览模式会拒绝探测。一次探测发约 8 个极小的对话请求（计费，每个最多 256 个输出 token），固定提示词，只报告状态，不返回提示、回答、地址或密钥：
 
 1. 不带等级的请求，看模型是否默认就推理。
 2. 带一个无效等级的请求，看渠道是否校验这个参数。接受任何等级的渠道，接受一个真实等级什么也说明不了。
@@ -112,13 +112,17 @@ models.dev 是社区镜像，插件不会逐次抓取并核对每个官网字段
 
 1. **完整名称**一致（忽略大小写和首尾空白），包括 `厂商/模型` 形式。
 2. **去掉渠道前缀**后的最后一段一致。
-3. **分隔符匹配**：用 `names.js` 的归一化键比较，忽略点、短横线等标点差异；日期、版本数字和 `:变体` 保留。`model:free` 与 `model-free` 不相同。
+3. **分隔符匹配**：用 `names.js` 的归一化键比较，只折叠空白、点、下划线和短横线；日期、版本数字、中文、`+` 和 `:变体` 保留。`model:free` 与 `model-free` 不相同。
 
 分隔符匹配沿用报告里的 `family` / `≈` 标记，已不再删除日期。命中多个身份时不填；同一身份的记录对字段有分歧时只拒绝该字段。完整日期与短日期快照都不借用其他快照的容量。
 
 第三方来源使用同样的身份键。`model:free` 只取该变体自己的条目，不回退到 `model`；不知道变体规格时留空。用户确认相同后可以显式配置别名。
 
 用户别名在最前面生效：`routeModelAliases` 中精确渠道 ID 对应的别名优先，再用全局 `modelAliases`；模型键忽略大小写，精确匹配整个名字，不嵌套。全局最多 64 条，渠道表所有渠道合计最多 64 条。重复的归一化键拒绝保存，不能因大小写重复而静默覆盖。
+
+如果没有用户别名，且原请求 ID 在目录中为 `unknown`，检测才会尝试渠道列表中的 `canonical_model_id`、`canonical_slug` 或映射条目内的 `id`。规范名不能抹掉 `:变体` 或改写已固定的日期；重复记录的规范名不一致时放弃该提示。不改请求 ID，也不把规范名当成新一轮用户别名。模型试查不会为了查规范名向渠道发请求。
+
+models.dev 记录缺少 `id` 时，聚合索引可使用映射键。部署名和可用的规范名都可以指向同一个聚合身份；它们仍只算 models.dev 一票。
 
 ### 同系快照推断
 
@@ -186,7 +190,7 @@ LiteLLM 只读 `mode` 为 `chat`、`responses`、`completion` 的条目。同一
 
 ### DSH 的默认等级模板
 
-DSH 的模型页在你打开某个模型的「推理」开关时，会先写入一组起始等级 `off/low/medium/high`（`off` 不发送，其余等级名即发送值）。这是起点，不是选择，而且发现结果的结构里没有推理等级，所以导入的模型要靠这个开关才有推理选项，很多人会直接用这组默认值。
+DSH `0.4.0-rc.2` 的模型页手动开启推理时，起始等级为 `low/medium/high`，没有预置 `off`。关掉开关、未声明推理字段和保存明确的 `false` 是不同情况。要让插件自动补全，请直接保存导入结果，不要为了触发检测而先打开开关。
 
 仅凭值相同，不能区分 DSH 生成的模板与用户手工选择。因此没有匹配回执时，模板形状的完整值也按手填值保留，不因 `upgradeWritten` 而覆盖。确需重查时，清空该字段再保存；`overwrite` 会覆盖其他已有字段，使用时需注意范围。
 
@@ -194,17 +198,17 @@ DSH 的模型页在你打开某个模型的「推理」开关时，会先写入�
 
 | 文件 | 内容 | 版本 |
 |---|---|---|
-| `catalog.json` | models.dev 目录索引 | 7 |
-| `thirdparty.json` | OpenRouter 与 LiteLLM 的紧凑索引 | 4 |
+| `catalog.json` | models.dev 目录索引 | 8 |
+| `thirdparty.json` | OpenRouter 与 LiteLLM 的紧凑索引 | 5 |
 | `provenance.json` | 来源回执 | 1 |
 
-均位于 `$DSH_HOME/cache/model-capability-detector/`。目录与第三方索引的有效期都是 `catalogTtlMs`，默认 7 天。刷新失败时，同一来源的旧缓存可继续使用，并在下一轮重试。时间戳晚于当前时间的缓存视为不新鲜。目录缓存只保存源地址的哈希。
+均位于 `$DSH_HOME/cache/model-capability-detector/`。目录与第三方索引的有效期都是 `catalogTtlMs`，默认 7 天，从获取数据时开始计算，读取磁盘缓存不会重新计时。手动重新检测会按需刷新用到的目录，不必等缓存过期。刷新失败时，同一来源的同格式旧缓存可继续使用，并在下一轮重试。时间戳晚于当前时间的缓存视为不新鲜。目录缓存只保存源地址的哈希。
 
 第三方响应的字节上限分别是 OpenRouter 8 MiB、LiteLLM 12 MiB。
 
 两个第三方来源的地址可用 `openrouterUrl`、`litellmUrl` 改成镜像。缓存条目记录地址的 SHA-256 前 16 位，地址变了就不复用旧快照，也不会把镜像的快照当成默认地址的数据。没有这个字段的旧条目视为默认地址的快照。无效地址（非 http(s)、含凭据）在 Host 侧回退到默认地址。
 
-目录缓存为 7，第三方缓存为 4；第三方旧索引将输入上限当总窗口，因此不复用，下一轮重新下载，无需删除缓存文件。
+旧格式索引可能把有语义差异的名称合并，不作为过期缓存复用。下次需要相应来源时重新下载，无需手动删除缓存或来源回执。
 
 ## 已知限制
 

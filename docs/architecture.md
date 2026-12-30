@@ -42,7 +42,7 @@
 
 一次检测（`runOnce`）依次做：
 
-1. 从设置服务读取 profile 层的 `providers`，计算签名；与上次相同则跳过。
+1. 从设置服务读取 profile 层的 `providers`，计算签名；与上次相同则跳过。手动重扫忽略签名、清空发现缓存，并对本轮需要的公开目录请求刷新；它仍遵守补空和升级策略，不保证每个来源都会被请求。
 2. 读取来源回执。若没有空字段，也没有可升级的字段（回执等级低于原厂），则记下签名并结束。
 3. 仅对仍有可改善字段且使用 `openai-completions`、`openai-responses` 或 `anthropic-messages` 的渠道请求模型列表。优先复用获取草稿时缓存的结果。其他协议跳过渠道请求，仍可参与目录补全。
 4. 对仍缺的字段向公开来源取值：先用原厂记录，仍缺才下载第三方来源。
@@ -56,25 +56,9 @@
 
 DSH 没有「模型发现完成」事件，也不允许同一命名空间注册第二个 discovery。插件因此对公共方法 `llm.discoverModels` 做可卸载包装，只作用于 `settingsNs` 且带明确 `baseURL` 的自定义渠道，内置目录渠道仍走原适配器。包装不碰私有发现注册表，也不改 HTTP/RPC 传输。`discoveryTrigger` 随设置变化实时挂上或卸下。
 
-DSH 的发现结果结构不传递推理等级。插件在内存里缓存解析后的能力，最多 8 份、5 分钟，保存草稿时复用。缓存键是端点、协议、凭据和自定义头的 SHA-256 指纹，不保存原始密钥和响应体。
+DSH `0.4.0-rc.2` 的发现结果结构不传递推理等级。插件在内存里缓存解析后的能力，最多 8 份、5 分钟，保存草稿时复用。缓存键是端点、协议、凭据和自定义头的 SHA-256 指纹，不保存原始密钥和响应体。普通端点路径末尾的斜杠不影响复用，带查询串或片段的地址则保留原样。
 
-#### 已知限制：发现结果没有推理等级
-
-这是 DSH 的接口约束，不是插件可以绕过的行为。设置页在推理分组下有一句说明，让「导入后开关是关的」不被读成检测失败。
-
-- `llm.discoverModels` 的返回结构固定为 `id`、`name`、`contextWindow`、`maxTokens`、`inputModalities` 五个字段。DSH 用 zod schema 校验这条 RPC 结果，多给的键不会到达界面。
-- DSH 模型页的 `adopt()` 只把这五个字段拷进草稿行，`reasoningEfforts` 因此保持未设置。
-- 草稿行的推理状态由模型页的 `readEfforts(model)` 读 `model.reasoningEfforts` 得出，所以「获取可用模型」之后推理开关必然是关的。
-
-插件因此把等级写进**已保存的** `providers`：保存卡片或跑一轮检测后，重开模型页才会显示。`lib/discovery.js` 的包装有意不透传 `reasoningEfforts`，因为多传只会被 schema 丢掉，还可能在契约收紧时让整条发现请求失败。
-
-如果将来 DSH 放宽这条契约，按下面三步接上即可：
-
-1. `lib/discovery.js` 的 `models.map(...)` 里增加 `...(reasoningEfforts === undefined ? {} : { reasoningEfforts })`。
-2. 确认模型页的 `adopt()` 与 `readEfforts()` 会读取该字段；只放宽 schema 而不推进草稿映射没有效果。
-3. 为「发现结果带等级」补一条 `test/plugin.test.mjs` 用例，并删掉设置页的说明与 `updates.test.mjs` 里对应的两条断言。
-
-判断契约是否已放宽，看 DSH 的 RPC 结果 schema 是否包含推理字段，不要以 `adopt()` 是否拷贝为准：两者可以不同步。
+检测补写的是**已保存的** `providers`。插件概览响应目标设置文档的更新，不改动原生编辑草稿。具体接口和验证条件见[模型发现与编辑草稿](dsh-discovery-proposal.md)。
 
 ## 设置存储
 
@@ -98,8 +82,8 @@ DSH 的发现结果结构不传递推理等级。插件在内存里缓存解析�
 | `/updates` | POST | `{ action: "check", refresh }`，检查最新稳定版，结果含 `linked` |
 | `/settings` | GET | 返回生效值、默认层、已保存覆盖项、字段范围、revision |
 | `/settings` | POST | `{ revision, set, unset }`，原子保存一组变更 |
-| `/detector` | GET | 检测报告 |
-| `/detector` | POST | `{ action: "lookup", model }` 试查；`{ action: "rescan" }` 重新检测；`{ action: "apply-reasoning", route, model, preset \| efforts }` 给一个没有等级的模型写入预设或探测建议；`{ action: "probe", route, model }` 探测渠道 |
+| `/detector` | GET | 检测报告；`?view=local` 只读本地值和回执，不下载目录。报告包含模型设置的 `settingsNs` 和 `revision`，与插件选项的 revision 不同。 |
+| `/detector` | POST | `{ action: "lookup", model, route? }` 试查；`{ action: "rescan" }` 重新检测；`{ action: "apply-reasoning", route, model, preset \| efforts }` 给一个没有等级的模型写入预设或探测建议；`{ action: "probe", route, model }` 探测渠道 |
 
 所有 POST 要求 `content-type: application/json`、自定义请求头 `x-model-capability-detector: 1`，请求体不超过 16 KiB。自定义头会触发浏览器的跨域预检，外部页面因此无法直接写入。状态码：缺少请求头 403、类型不对 415、过大 413、JSON 无效 400；设置保存的冲突 409、校验失败 400、只读 403、写盘失败 500。
 
@@ -108,7 +92,7 @@ DSH 的发现结果结构不传递推理等级。插件在内存里缓存解析�
 两个会改动东西的动作有各自的防护：
 
 - `apply-reasoning` 只写一个空的 `reasoningEfforts`：已有值（包括 `false`）返回 409，`dryRun` 时返回 409。字典用 `cleanEfforts` 校验，与 DSH 的要求一致（只认已知等级，除 `off` 外都要有发送值，至少一个非 `off` 的等级）。写入走 `settings.update` 带 revision，之后记一条 `manual` 回执，让后续检测不会替换它。路由只传 `route`、`model`、`preset`、`efforts` 四个字段，路由名用 `Object.hasOwn` 查找。
-- `probe` 默认拒绝（403），必须先开 `probeEnabled`。只接受 `openai-completions` 路由和该路由里已有的模型，同一时间只运行一个（否则 409）。凭据通过凭据服务取用，请求拒绝重定向，响应按字节限制读取。结果和日志只含状态、判定和请求数，不含路由名、模型名、地址、提示词或回答。渠道返回认证、限流或服务错误时立即停止，返回码对应 401/403、429、5xx 的原因，不转发渠道的错误内容。
+- `probe` 默认拒绝（403），必须先开 `probeEnabled`；`dryRun` 时拒绝计费探测（409）。只接受 `openai-completions` 路由和该路由里已有的模型，同一时间只运行一个（否则 409）。凭据通过凭据服务取用，请求拒绝重定向，响应按字节限制读取。结果和日志只含状态、判定和请求数，不含路由名、模型名、地址、提示词或回答。渠道返回认证、限流或服务错误时立即停止，返回码对应 401/403、429、5xx 的原因，不转发渠道的错误内容。
 
 只读 Agent 工具 `model_capability_detector_updates` 与 `/updates` 共用同一份检查，只能查询。
 
@@ -131,24 +115,22 @@ DSH 的发现结果结构不传递推理等级。插件在内存里缓存解析�
 - 渠道请求拒绝重定向，避免自定义认证头被转发；响应按实际字节限制，超限即取消。
 - 渠道凭据通过 DSH 凭据服务即时取用。草稿只在端点和协议与已保存渠道一致时才复用其凭据和请求头；换地址后需提供新凭据，显式输入的密钥优先。
 - 请求头或密钥无效时抛出固定消息，不引用原值。
-- 公开来源只用固定的 URL（models.dev 地址可配置，但只接受不含凭据的 http(s)），请求不带凭据，响应有字节上限。
+- models.dev、OpenRouter 与 LiteLLM 都可配置镜像，只接受不含用户名和密码的 HTTP(S) 地址。下载公开目录不附加渠道凭据，响应有字节上限。
 - 日志与诊断在写入边界统一脱敏，不输出原始错误对象、请求头或响应体。
 - 更新目标由代码拼接，只指向本项目仓库的稳定版标签，不接受外部传入的地址。
-- 开发检出目录不提供更新。`isDevCheckout`（`lib/update-host.js`）在插件目录不在 `node_modules` 内，或其下有 `.git` 时为真，Host 在 `/updates` 返回 `linked: true`，设置页据此隐藏「更新」按钮，`installUpdate` 也会拒绝。原因：profile 用 `link:` 指向工作目录时，`node_modules` 里的条目是指向它的 Junction，插件管理器（pnpm）替换时在 Windows 上报 `EPERM`；失败后开发目录的 `.git` 曾少了几个文件，推断是 pnpm 沿链接清理所致（细节见[开发与发布](development.md)）。
+- 开发检出目录不提供更新。`isDevCheckout`（`lib/update-host.js`）在插件目录不在 `node_modules` 内，或其下有 `.git` 时为真，Host 在 `/updates` 返回 `linked: true`，设置页据此隐藏「更新」按钮，`installUpdate` 也会拒绝。参见[本地开发安装](development.md#本地开发安装)。
 
 
 ## 渠道别名、限制语义与报告
 
 `routeModelAliases` 是渠道 ID 到模型别名表的映射；渠道 ID 大小写精确，模型名忽略大小写。`mergeDetected` 的解析回调携带 route，发现临时草稿把其内部占位 route 映射回 `request.provider`，同一解析也用于报告和试查。请求没有 provider ID 时只采用全局别名；不根据 URL 猜测渠道身份。
 
-LiteLLM 索引保留 `c`（总窗口）与 `l`（输入上限），后者仅作为 `votes.inputLimit` 诊断，不参与总窗口投票。渠道 `max_input_tokens` 同样不能通过 `api-hint` 填总窗口。输入与输出不相加。旧版第三方索引失效通过版本 4 完成，不删除缓存目录。
+LiteLLM 索引保留 `c`（总窗口）与 `l`（输入上限），后者仅作为输入提示，不参与总窗口投票。渠道 `max_input_tokens`、`inputTokenLimit` 同样不能通过 `api-hint` 填总窗口。输入与输出不相加。缓存版本和失效规则见[数据来源](data-sources.md#缓存)。
 
 报告标出字段适用范围：`channel-declared` 是渠道列表声明，`model-spec` 是模型规格，`unconfirmed` 是尚未确认适用于此渠道的其他来源；任何一种目录匹配都不等于实际容量探测。已有旧回执的 `channelVerified` 不作为实测证据，显示范围由来源种类重新推导。
 
 已有最大输出大于窗口时返回 `output-exceeds-context` 提示；报告只读，不裁剪已有数值。它不检查当前会话的输出预留或压缩配置，也不把所有模型套用固定工作预算。
 
-原生发现推理字段与草稿合并建议见[上游方案](dsh-discovery-proposal.md)。
+渠道输入上限和规范名提示仅保留在当前插件实例的有界内存映射中，键为渠道、模型、端点和协议的哈希，最多 1000 条，不落盘。报告优先显示本实例检测过的渠道输入声明，再显示公开来源的输入提示。带渠道 ID 的试查和完整报告可复用已知规范名；端点或协议改变时不复用，重启后须重新检测。只读查询不会为补提示而请求渠道。
 
-渠道输入上限提示仅保留在当前插件实例的有界内存映射中，键为渠道、模型、端点和协议的哈希，最多 1000 条，不落盘。报告优先显示本实例检测过的渠道输入声明，再显示公开来源的输入提示；端点或协议改变时不复用。重启后尚未检测到的输入声明不显示，报告不会为补提示而请求渠道。
-
-并发重新检测复用当前 driver 的 Promise，排入的 dirty 轮次完成后才返回成功。插件页面再读取报告，防止检测仍在进行却提前显示“完成”。
+并发重新检测复用当前检测队列的 Promise，排入的轮次完成后才返回手动检测的结果。渠道请求部分失败时返回 `partial: true`，写入被拒绝时返回 `ok: false` 和 `reason: 'refused'`，不能将两者都显示为完整成功。

@@ -40,6 +40,11 @@ window.__ModuleLoader__.load({
         completeCount: 'Fully configured',
         missingCount: 'Incomplete',
         searchModel: 'Search channels or models',
+        lookupFromRow: 'Look up this model',
+        pendingPolicy: 'Save or discard your changes before detecting, applying levels or probing.',
+        overwriteWarning: 'Detection covers all channels, including models hidden by filters. It can replace manual values.',
+        confirmOverwrite: 'Detect and overwrite',
+        range: 'Allowed range',
         showGaps: 'Incomplete only',
         noResults: 'No matching models',
         savedView: 'Saved settings',
@@ -83,7 +88,8 @@ window.__ModuleLoader__.load({
         catalogTtlMsLabel: 'Catalog cache lifetime (ms)', catalogTtlMsHint: 'How long a successful catalog snapshot is reused.',
         catalogNumbersLabel: 'Fill numeric limits', catalogNumbersHint: 'Allow context-window and output-token values from accepted original sources.',
         catalogNumericStrategyLabel: 'Numeric source policy', catalogNumericStrategyHint: 'Official ignores reseller limits; legacy modes aggregate catalog publishers.',
-        overwriteLabel: 'Overwrite existing values', overwriteHint: 'Replace configured model fields with newly detected values.',
+        overwriteLabel: 'Overwrite existing values', overwriteHint: 'When detection is active, saving starts a scan of all channels and can replace manual values.',
+        saveWarning: 'Saving will start detection across all channels and may replace manual values.', saveOverwrite: 'Save and overwrite',
         dryRunLabel: 'Preview without saving', dryRunHint: 'Calculate changes but do not write provider settings.',
         loggingLabel: 'Enable Host logs', loggingHint: 'Write sanitized diagnostic messages to the DSH logger.',
         logFileLabel: 'Diagnostic log file', logFileHint: 'Optional .log path inside DSH home (for example logs/detector.log). A non-empty path also enables Host logging.',
@@ -91,21 +97,22 @@ window.__ModuleLoader__.load({
         thirdPartySourcesLabel: 'Use third-party sources', thirdPartySourcesHint: 'When original records have no value, use OpenRouter, LiteLLM and models.dev, but only values at least two of them agree on.',
         openrouterUrlLabel: 'OpenRouter model list URL', openrouterUrlHint: 'Public model list (http or https, no credentials). Point it at a mirror if the default is unreachable.',
         litellmUrlLabel: 'LiteLLM model table URL', litellmUrlHint: 'Public model_prices_and_context_window.json (http or https, no credentials). Point it at a mirror if the default is unreachable.',
-        upgradeWrittenLabel: 'Upgrade values this plugin wrote', upgradeWrittenHint: 'Replace a value the plugin filled from a weaker source once a stronger one appears. Requires a matching plugin receipt; existing values without a receipt, including template-shaped reasoning levels, are preserved.',
+        upgradeWrittenLabel: 'Improve auto-filled values', upgradeWrittenHint: 'Use stronger sources only for values that still match a recorded plugin write.',
         modelAliasesLabel: 'Model name aliases', modelAliasesHint: 'One per line: channel name = standard model name (for example my-gateway-gpt = gpt-4o). Used when looking up original and third-party records.',
         routeModelAliasesLabel: 'Aliases for one channel', routeModelAliasesHint: 'One per line: route | model = canonical model. Route is case-sensitive; model names are case-insensitive. Overrides global aliases for that route; request IDs stay unchanged.',
-        aliasesPending: 'Alias changes are not saved. Look-up and detection use saved settings; save first to include these edits.', aliasInvalid: 'Invalid alias lines: ', lookupRoute: 'Channel ID (optional)', lookupRouteHint: 'Uses saved aliases. Enter a channel ID to include its aliases; leave blank for global aliases only. Save edited aliases before looking up. No channel request is sent.',
+        aliasesPending: 'Save alias edits before using them in a lookup.', aliasInvalid: 'Invalid alias lines: ', lookupRoute: 'Channel ID (optional)', lookupRouteHint: 'Enter a channel ID for its aliases or leave it blank for global aliases only. Lookup does not contact the channel.',
         'scopechannel-declared': 'Declared by channel; not measured', 'scopemodel-spec': 'Model specification; channel unconfirmed', scopeunconfirmed: 'Unconfirmed for channel',
         inputLimit: 'Separate input limit', 'warningoutput-exceeds-context': 'Maximum output exceeds the context window. Review these limits before use.',
-        report: 'Detection report', reportLoad: 'Show report', reportLoading: 'Loading…', reportEmpty: 'No providers with models are configured.', reportFailed: 'Could not build the report.', reportNote: 'Expand a model for sources. Show report checks public data. Detect again contacts channels and may update settings.',
-        rescan: 'Detect again now', rescanning: 'Detecting…', rescanDone: 'Detection finished. The report has been refreshed.', rescanReportFailed: 'Detection finished, but the report could not be refreshed. Use Show report to retry.', rescanFailed: 'Detection did not run (the plugin may be disabled).',
+        report: 'Detection report', reportLoad: 'Show report', reportLoading: 'Loading…', reportEmpty: 'No providers with models are configured.', reportFailed: 'Could not build the report.', reportNote: 'Show report checks public sources without saving. Detect again may contact channels and update all models, regardless of filters.',
+        rescan: 'Detect again now', rescanning: 'Detecting…', rescanDone: 'Detection finished. The report has been refreshed.', rescanReportFailed: 'Detection finished, but the report could not be refreshed. Use Show report to retry.', rescanFailed: 'Detection could not finish. Check the settings and retry.',
+        rescanRefused: 'Changes were not saved. Refresh saved values and try again.', rescanPartial: 'Some channel lists were unavailable. Check those channels and retry.',
         lookup: 'Look up a model name', lookupPlaceholder: 'Model name as the channel lists it', lookupRun: 'Look up', lookupFailed: 'Look-up failed.', matched: 'Matched', unmatched: 'No original record', aliased: 'via alias', votes: 'Third-party sources',
         fieldcontextWindow: 'Context window', fieldmaxTokens: 'Max output', fieldinput: 'Input', fieldreasoningEfforts: 'Reasoning', stateEmpty: 'Empty',
         tierapi: 'Channel API', tierofficial: 'Original provider', tiersibling: 'Same-line snapshots', 'tierthird-party': 'Third-party consensus', tierhint: 'API hint', tierlegacy: 'Legacy catalog', tiermanual: 'Set by you', tierpreset: 'Preset (a guess)',
         reasoning: 'Reasoning levels',
         staleHost: 'The running plugin does not know these options yet, so they are hidden. Reload the plugin or restart DSH to load the new version: ',
         reasoningPresetLabel: 'Preset for unknown levels', reasoningPresetHint: 'When the sources agree a model reasons but name no level, fill this preset. It is a guess about what your channel accepts; any real source replaces it later. Off by default.',
-        discoveryReasoningNote: "Reasoning levels are not prefilled when you fetch available models. DSH's discovery reply carries only the context window, maximum output and input types, with no reasoning field, so the switch on a freshly imported draft starts off. The detector writes the levels into the saved provider configuration instead: save the card or run detection again, then reopen the model page to see them. Whether any level is known still depends on the sources.",
+        discoveryReasoningNote: 'DSH does not import reasoning levels into drafts. After saving the provider, check Overview for detected levels. The model picker updates automatically. An open editor keeps its draft; finish your edits before reopening it to see saved changes.',
         probeEnabledLabel: 'Allow probe requests', probeEnabledHint: 'Adds a Probe button to the report. A probe sends about eight tiny chat requests to your channel for one model (billable, a few hundred tokens each). Never runs by itself.',
         presetNone: 'None (leave blank)', presetPick: 'Preset to apply', presetApply: 'Apply preset', applyDone: 'Applied.', applyFailed: 'Not applied: ',
         supportyes: 'sources say it reasons', supportno: 'sources say it does not reason',
@@ -133,6 +140,11 @@ window.__ModuleLoader__.load({
         completeCount: '四项已配置',
         missingCount: '有缺项',
         searchModel: '搜索渠道或模型',
+        lookupFromRow: '试查此模型',
+        pendingPolicy: '请先保存或放弃更改，再重新检测、套用等级或探测渠道。',
+        overwriteWarning: '将重新检测所有渠道，包括筛选后隐藏的模型。手动填写的值也可能被替换。',
+        confirmOverwrite: '确认检测并覆盖',
+        range: '允许范围',
         showGaps: '只看缺项',
         noResults: '没有符合条件的模型',
         savedView: '已保存的配置',
@@ -154,7 +166,7 @@ window.__ModuleLoader__.load({
         save: '保存设置', saving: '保存中…', saved: '设置已保存并生效。', saveFailed: '设置未保存。', conflict: '设置已在别处被修改，已载入最新值。请检查后重新保存。',
         discard: '放弃更改', readOnly: '找不到 DSH 主目录，设置只读。', loading: '正在读取设置…', loadFailed: '无法从 Host 读取设置。',
         invalid: '请输入范围内的有效值。', refused: 'Host 拒绝了以下取值：',
-        resetAll: '恢复全部默认', resetStaged: '所有设置已在此恢复为默认值。点击“保存设置”生效，或点击“放弃修改”撤销。默认值指插件配置里的值，没有则为内置值。',
+        resetAll: '恢复全部默认', resetStaged: '已恢复为插件配置或内置默认值。点击“保存设置”生效，或点击“放弃更改”撤销。',
         check: '检查更新', checking: '检查中…', unchecked: '尚未检查。', checked: '检查完成。', 'no-release': '暂无稳定版发布。', 'rate-limited': 'GitHub 请求达到限流，请稍后重试。', unavailable: '无法检查 GitHub，不影响能力检测。', cancelled: '检查已取消。',
         latest: '最新稳定版本', current: '当前安装版本', release: '更新说明', releaseExternal: '在 GitHub 查看发布页 ↗', update: '更新此插件', confirm: '确认更新', cancel: '取消',
         updateWarning: 'DSH 将为此 profile 安装该固定版本。兼容性、安装脚本和最终结果均由插件管理器控制。',
@@ -176,7 +188,8 @@ window.__ModuleLoader__.load({
         catalogTtlMsLabel: '目录缓存时长（毫秒）', catalogTtlMsHint: '成功读取的目录快照复用时间。',
         catalogNumbersLabel: '填写数值上限', catalogNumbersHint: '允许从可信原厂来源补充上下文和输出 token 上限。',
         catalogNumericStrategyLabel: '数值来源策略', catalogNumericStrategyHint: '原厂模式不采纳转售商限制；旧模式聚合目录发布者。',
-        overwriteLabel: '覆盖已有值', overwriteHint: '使用新检测结果替换已配置的模型字段。',
+        overwriteLabel: '覆盖已有值', overwriteHint: '检测开启且非预览时，保存设置会触发全量检测，可能替换手填值。',
+        saveWarning: '保存后将检测全部渠道，可能替换手填值。', saveOverwrite: '确认保存并覆盖',
         dryRunLabel: '仅预览不保存', dryRunHint: '计算改动但不写入渠道配置。',
         loggingLabel: '启用 Host 日志', loggingHint: '向 DSH logger 输出已脱敏诊断信息。',
         logFileLabel: '诊断日志文件', logFileHint: '可选，DSH 主目录内以 .log 结尾的路径（如 logs/detector.log）。非空时也会启用 Host 日志。',
@@ -184,21 +197,22 @@ window.__ModuleLoader__.load({
         thirdPartySourcesLabel: '使用第三方来源', thirdPartySourcesHint: '原厂记录没有值时，参考 OpenRouter、LiteLLM 和 models.dev，且只采用至少两家一致的值。',
         openrouterUrlLabel: 'OpenRouter 模型列表 URL', openrouterUrlHint: '公开模型列表（http 或 https，不含凭据）。默认地址访问不了时，改成镜像地址。',
         litellmUrlLabel: 'LiteLLM 模型表 URL', litellmUrlHint: '公开的 model_prices_and_context_window.json（http 或 https，不含凭据）。默认地址访问不了时，改成镜像地址。',
-        upgradeWrittenLabel: '升级插件写入的值', upgradeWrittenHint: '插件曾用较弱来源填写的值，出现更强来源时自动替换。必须有匹配的插件写入回执。没有回执的已有值一律保留，包括形似默认模板的推理等级。',
+        upgradeWrittenLabel: '更新自动填写的值', upgradeWrittenHint: '有更可靠的来源时，只更新仍与插件写入记录一致的值。',
         modelAliasesLabel: '模型名别名', modelAliasesHint: '每行一条：渠道里的名字 = 标准模型名（例如 my-gateway-gpt = gpt-4o）。查询原厂和第三方记录时使用。',
         routeModelAliasesLabel: '指定渠道的模型别名', routeModelAliasesHint: '每行：渠道 ID | 模型名 = 标准模型名。渠道 ID 区分大小写，模型名不区分大小写；优先于全局别名，不修改实际请求 ID。',
-        aliasesPending: '别名修改尚未保存。试查和重新检测使用已保存的设置；请先保存以应用本次修改。', aliasInvalid: '以下行的别名格式无效：', lookupRoute: '渠道 ID（可选）', lookupRouteHint: '使用已保存的别名。填写渠道 ID 以应用该渠道的别名，留空只用全局别名；修改别名后请先保存再查询。不会向渠道发送请求。',
+        aliasesPending: '别名修改保存后才会用于试查。', aliasInvalid: '以下行的别名无效：', lookupRoute: '渠道 ID（可选）', lookupRouteHint: '填写渠道 ID 可使用该渠道的别名，留空只用全局别名。试查不会请求渠道。',
         'scopechannel-declared': '渠道声明，未经实测', 'scopemodel-spec': '模型规格，渠道未确认', scopeunconfirmed: '渠道未确认',
         inputLimit: '独立输入上限', 'warningoutput-exceeds-context': '最大输出超过上下文窗口，请在使用前核对这些限制。',
-        report: '检测报告', reportLoad: '查看报告', reportLoading: '加载中…', reportEmpty: '没有配置带模型的渠道。', reportFailed: '无法生成报告。', reportNote: '展开模型查看来源。查看报告会查询公开资料。重新检测会请求渠道，并按设置补全配置。',
-        rescan: '立即重新检测', rescanning: '检测中…', rescanDone: '检测完成，报告已自动刷新。', rescanReportFailed: '检测已完成，但报告刷新失败。请点击“查看报告”重试。', rescanFailed: '检测没有运行（插件可能已关闭）。',
+        report: '检测报告', reportLoad: '查看报告', reportLoading: '加载中…', reportEmpty: '没有配置带模型的渠道。', reportFailed: '无法生成报告。', reportNote: '查看报告只查公开资料，不写入。重新检测可能请求渠道并更新所有模型，不受筛选影响。',
+        rescan: '立即重新检测', rescanning: '检测中…', rescanDone: '检测完成，报告已自动刷新。', rescanReportFailed: '检测已完成，但报告刷新失败。请点击“查看报告”重试。', rescanFailed: '检测未完成，请检查设置后重试。',
+        rescanRefused: '未能保存检测结果，请刷新已保存值后重试。', rescanPartial: '部分渠道的模型列表获取失败，请检查渠道后重试。',
         lookup: '试查模型名', lookupPlaceholder: '渠道里列出的模型名', lookupRun: '查询', lookupFailed: '查询失败。', matched: '已匹配', unmatched: '没有原厂记录', aliased: '经别名', votes: '第三方来源',
         fieldcontextWindow: '上下文窗口', fieldmaxTokens: '最大输出', fieldinput: '输入', fieldreasoningEfforts: '推理', stateEmpty: '空',
         tierapi: '渠道 API', tierofficial: '原厂', tiersibling: '同系快照推断', 'tierthird-party': '第三方一致', tierhint: 'API 参考值', tierlegacy: '旧版目录', tiermanual: '你手动设置', tierpreset: '预设（猜测值）',
         reasoning: '推理等级',
         staleHost: '正在运行的插件还不认识这些选项，已先隐藏。请重载插件或重启 DSH 以加载新版本：',
         reasoningPresetLabel: '等级未知时套用的预设', reasoningPresetHint: '来源一致认为模型会推理、却没给出任何等级时，填入这套预设。它只是对渠道可接受取值的猜测，之后出现真实来源会自动替换。默认关闭。',
-        discoveryReasoningNote: '「获取可用模型」不会带出推理等级：DSH 的发现结果只传上下文长度、最大输出和输入类型，没有推理字段，所以刚导入的草稿里推理开关是关的。插件改为把等级写进已保存的渠道配置——保存这张卡片，或点「立即重新检测」，再重新打开模型页查看。至于能不能查到等级，仍取决于来源。',
+        discoveryReasoningNote: 'DSH 导入模型时不把推理等级带入草稿。保存渠道后，可在概览查看已识别的等级，聊天模型选择器会自动更新。已打开的编辑卡会保留草稿，处理完未保存的改动后再重开卡片查看。',
         probeEnabledLabel: '允许探测请求', probeEnabledHint: '在检测报告里增加“探测渠道”按钮。一次探测会向你的渠道就一个模型发约 8 个极小的对话请求（计费，每个几百 token）。不会自动运行。',
         presetNone: '不套用（留空）', presetPick: '要套用的预设', presetApply: '套用预设', applyDone: '已套用。', applyFailed: '未套用：',
         supportyes: '来源认为会推理', supportno: '来源认为不推理',
@@ -227,6 +241,7 @@ window.__ModuleLoader__.load({
     const primaryButton = { font: 'inherit', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, padding: '7px 12px', cursor: 'pointer' }
     const secondaryButton = { ...primaryButton, background: 'transparent' }
     const smallButton = { ...secondaryButton, padding: '3px 7px', fontSize: 12 }
+    const progress = (label) => h('progress', { 'aria-label': label, style: { display: 'block', width: '100%', height: 5, margin: '8px 0', accentColor: 'var(--dsw-alias-brand-primary)' } })
 
     /** Accept both a plain result and the `{ ok, value, error }` Remote envelope. */
     const unwrap = (raw) => {
@@ -245,6 +260,16 @@ window.__ModuleLoader__.load({
         const url = (path) => new URL(path, document.baseURI).toString()
         let alive = true
         ctx.effect(() => () => { alive = false })
+        // Subscribe in Cordis, not during React render. A page only observes its
+        // saved report; it never replaces the Models editor's unsaved draft.
+        const reportListeners = new Set()
+        const invalidate = (ns, revision) => {
+          if (alive) for (const listener of reportListeners) listener(ns, revision)
+        }
+        ctx.inject?.(['remote'], (owner) => {
+          owner.effect(() => owner.remote.$on('settings/document-updated', invalidate))
+        })
+        ctx.on?.('connection/reset', () => invalidate())
         const request = async (path, input) => {
           const response = await fetch(url(path), {
             method: input ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
@@ -254,7 +279,7 @@ window.__ModuleLoader__.load({
           return { status: response.status, body }
         }
         const pluginManager = () => {
-          try { return ctx.get?.('remote.pluginManager') ?? ctx.remote?.pluginManager } catch { return undefined }
+          try { return ctx.get?.('remote:pluginManager') ?? ctx.get?.('remote.pluginManager') ?? ctx.remote?.pluginManager } catch { return undefined }
         }
 
         function SettingsPage() {
@@ -262,6 +287,8 @@ window.__ModuleLoader__.load({
           const [query, setQuery] = React.useState('')
           const [onlyGaps, setOnlyGaps] = React.useState(false)
           const reportRequest = React.useRef(0)
+          const reportSync = React.useRef({})
+          const probeGeneration = React.useRef(0)
           const [state, setState] = React.useState({ phase: 'loading' })
           const [draft, setDraft] = React.useState({})
           const [resets, setResets] = React.useState({})
@@ -306,6 +333,12 @@ window.__ModuleLoader__.load({
           const missing = ready ? FIELD_GROUPS.flatMap((group) => group.fields).filter((key) => !described(key)) : []
           const touched = [...new Set([...Object.keys(draft), ...Object.keys(resets)])]
           const changed = touched.length > 0
+          const policyChanged = touched.some((key) => key !== 'updateCheckOnStartup')
+          const scanning = rescanState === 'rescanning'
+          const checkingOverwrite = rescanState === 'confirmOverwrite'
+          const rowBusy = Object.values(rows).some((row) => row.pendingAction)
+          const detectionBlocked = !ready || busy || policyChanged || reportBusy || scanning || rowBusy || effective.enabled === false
+          const rowBlocked = detectionBlocked || checkingOverwrite || effective.dryRun === true
 
           const edit = (key, value) => {
             setDraft((previous) => ({ ...previous, [key]: value }))
@@ -330,15 +363,18 @@ window.__ModuleLoader__.load({
             return true
           }
           const save = async () => {
-            if (!changed || !editing || busy || invalidAliases) return
+            if (!changed || !editing || busy || scanning || lookingUp || rowBusy || invalidAliases) return
             for (const key of Object.keys(draft)) if (!valid(key, draft[key])) { setMessage('invalid'); return }
+            if (shown.enabled !== false && shown.overwrite && !shown.dryRun && message !== 'saveWarning') {
+              setMessage('saveWarning'); return
+            }
             setBusy(true)
             let outcome
             try { outcome = await request(SETTINGS_URL, { revision: state.revision, set: draft, unset: Object.keys(resets) }) } catch { outcome = { status: 0, body: {} } }
             if (!alive || !mounted.current) return
             setBusy(false)
             if (outcome.status === 200 && outcome.body.ok) {
-              setLookupResult(null); setRescanState(''); void loadReport(true)
+              probeGeneration.current++; setRows({}); setLookupResult(null); setRescanState(''); void loadReport(true)
               setState({ phase: 'ready', ...outcome.body }); setDraft({}); setResets({}); setAliasText(null); setRouteAliasText(null); setMessage('saved'); return
             }
             if (outcome.status === 409 && outcome.body.revision) {
@@ -377,38 +413,70 @@ window.__ModuleLoader__.load({
           }
           const loadReport = async (localOnly = false) => {
             const id = ++reportRequest.current
+            const sync = reportSync.current
+            sync.pending = true
+            sync.change = undefined
             setReportBusy(true)
             try {
               const { body } = await request(localOnly ? `${DETECTOR_URL}?view=local` : DETECTOR_URL)
               if (!alive || !mounted.current || id !== reportRequest.current) return false
               const ok = body.ok === true && Array.isArray(body.routes)
+              // Coalesce changes during a read. Never retry an online lookup
+              // implicitly, and retain a full report if it already saw the write.
+              if (sync.change && (!ok || sync.change.revision == null || sync.change.revision !== body.revision)) return loadReport(true)
+              sync.ns = body.settingsNs ?? sync.ns
+              sync.revision = ok ? body.revision : undefined
               setReport(ok ? body : { failed: true })
               return ok
             } catch {
-              if (alive && mounted.current && id === reportRequest.current) setReport({ failed: true })
+              if (alive && mounted.current && id === reportRequest.current) {
+                if (sync.change) return loadReport(true)
+                sync.revision = undefined
+                setReport({ failed: true })
+              }
               return false
-            } finally { if (alive && mounted.current && id === reportRequest.current) setReportBusy(false) }
+            } finally {
+              if (alive && mounted.current && id === reportRequest.current) {
+                sync.pending = false
+                setReportBusy(false)
+              }
+            }
           }
           React.useEffect(() => {
             mounted.current = true
+            const refreshSaved = (ns, revision) => {
+              const sync = reportSync.current
+              if (ns && sync.ns && ns !== sync.ns) return
+              if (revision != null && revision === sync.revision) return
+              probeGeneration.current++
+              setRows({})
+              if (sync.pending) sync.change = { revision }
+              else void loadReport(true)
+            }
+            reportListeners.add(refreshSaved)
             void load()
             void loadReport(true)
             request(UPDATES_URL).then(({ body }) => { if (mounted.current) setUpdateState(body) }).catch(() => { if (mounted.current) setUpdateState({ status: 'unavailable' }) })
-            return () => { mounted.current = false }
+            return () => { mounted.current = false; reportListeners.delete(refreshSaved) }
           }, [])
           const rescan = async () => {
+            if (detectionBlocked) return
+            if (effective.overwrite && !effective.dryRun && !checkingOverwrite) {
+              setRescanState('confirmOverwrite')
+              return
+            }
             setRescanState('rescanning')
             try {
               const { body } = await request(DETECTOR_URL, { action: 'rescan' })
               if (alive && mounted.current) {
-                if (!body.ok) { setRescanState('rescanFailed'); return }
+                if (!body.ok) { setRescanState(body.reason === 'refused' ? 'rescanRefused' : 'rescanFailed'); return }
                 const refreshed = await loadReport()
-                if (alive && mounted.current) setRescanState(refreshed ? 'rescanDone' : 'rescanReportFailed')
+                if (alive && mounted.current) setRescanState(!refreshed ? 'rescanReportFailed' : body.partial ? 'rescanPartial' : 'rescanDone')
               }
             } catch { if (alive && mounted.current) setRescanState('rescanFailed') }
           }
           const runLookup = async () => {
-            if (!lookupName.trim() || lookingUp) return
+            if (!lookupName.trim() || lookingUp || busy) return
             setLookingUp(true); setLookupResult(null)
             try {
               const { body } = await request(DETECTOR_URL, { action: 'lookup', model: lookupName, ...(lookupRoute.trim() ? { route: lookupRoute.trim() } : {}) })
@@ -416,24 +484,32 @@ window.__ModuleLoader__.load({
             } catch { if (alive && mounted.current) setLookupResult({ failed: true }) }
             finally { if (alive && mounted.current) setLookingUp(false) }
           }
+          const lookupOnEnter = (event) => {
+            if (event.key !== 'Enter' || event.nativeEvent?.isComposing || event.repeat) return
+            event.preventDefault()
+            void runLookup()
+          }
           // Per-model state for the preset picker and the probe, keyed by route and model.
           const rowKey = (route, model) => JSON.stringify([route, model])
           const patchRow = (route, model, patch) => setRows((previous) => ({ ...previous, [rowKey(route, model)]: { ...previous[rowKey(route, model)], ...patch } }))
           const applyRow = async (route, model, payload) => {
+            if (rowBlocked) return
             patchRow(route, model, { pendingAction: payload.preset ? 'preset' : 'proposal', message: '' })
             try {
-              const { body } = await request(DETECTOR_URL, { action: 'apply-reasoning', route, model, ...payload })
+              const { body } = await request(DETECTOR_URL, { action: 'apply-reasoning', route, model, revision: report.revision, ...payload })
               if (!alive || !mounted.current) return
               if (body.ok) { patchRow(route, model, { pendingAction: null, message: 'applyDone', probe: undefined }); await loadReport() }
               else patchRow(route, model, { pendingAction: null, message: `applyFailed:${body.reason ?? 'error'}` })
             } catch { if (alive && mounted.current) patchRow(route, model, { pendingAction: null, message: 'applyFailed:error' }) }
           }
           const probeRow = async (route, model) => {
+            if (rowBlocked) return
+            const generation = probeGeneration.current
             patchRow(route, model, { pendingAction: 'probe', message: '', probe: undefined })
             try {
-              const { body } = await request(DETECTOR_URL, { action: 'probe', route, model })
-              if (alive && mounted.current) patchRow(route, model, { pendingAction: null, probe: body })
-            } catch { if (alive && mounted.current) patchRow(route, model, { pendingAction: null, probe: { ok: false, reason: 'unreachable' } }) }
+              const { body } = await request(DETECTOR_URL, { action: 'probe', route, model, revision: report.revision })
+              if (alive && mounted.current && generation === probeGeneration.current) patchRow(route, model, { pendingAction: null, probe: body })
+            } catch { if (alive && mounted.current && generation === probeGeneration.current) patchRow(route, model, { pendingAction: null, probe: { ok: false, reason: 'unreachable' } }) }
           }
           const probeView = (route, model, probe, pendingAction) => {
             if (!probe) return null
@@ -444,7 +520,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { color: 'var(--dsw-alias-label-secondary)' } }, levels),
               probe.baseline?.reasoned ? h('div', {}, t('probeDefaultThinks')) : null,
               probe.validates === false ? h('div', {}, t('probeNoValidation')) : null,
-              probe.proposal ? h('button', { type: 'button', disabled: !!pendingAction || effective.dryRun || effective.enabled === false, onClick: () => applyRow(route, model, { efforts: probe.proposal }), style: smallButton }, t(pendingAction === 'proposal' ? 'applying' : 'probeApply')) : null)
+              probe.proposal ? h('button', { type: 'button', disabled: rowBlocked, onClick: () => applyRow(route, model, { efforts: probe.proposal }), style: smallButton }, t(pendingAction === 'proposal' ? 'applying' : 'probeApply')) : null)
           }
           // Offered only where nothing is configured and no source named any level.
           const reasoningTools = (route, model, info) => {
@@ -459,9 +535,10 @@ window.__ModuleLoader__.load({
               info.support === 'yes' || info.support === 'no' ? h('span', {}, t(`support${info.support}`)) : null,
               ids.length > 0 ? h('select', { 'aria-label': t('presetPick'), value: picked, disabled: !!row.pendingAction, onChange: (event) => patchRow(route.route, model.id, { pick: event.currentTarget.value }), style: { ...inputStyle, width: 'auto', maxWidth: '100%', padding: '3px 6px', fontSize: 12 } },
                 ...ids.map((id) => h('option', { value: id, key: id }, optionLabel('reasoningPreset', id)))) : null,
-              ids.length > 0 ? h('button', { type: 'button', disabled: !!row.pendingAction || !picked || effective.dryRun || effective.enabled === false, onClick: () => applyRow(route.route, model.id, { preset: picked }), style: smallButton }, t(row.pendingAction === 'preset' ? 'applying' : 'presetApply')) : null,
+              ids.length > 0 ? h('button', { type: 'button', disabled: rowBlocked || !picked, onClick: () => applyRow(route.route, model.id, { preset: picked }), style: smallButton }, t(row.pendingAction === 'preset' ? 'applying' : 'presetApply')) : null,
               probeable ? h('span', { style: muted }, t('billable')) : null,
-              probeable ? h('button', { type: 'button', disabled: !!row.pendingAction, onClick: () => probeRow(route.route, model.id), style: smallButton }, t(row.pendingAction === 'probe' ? 'probing' : 'probe')) : null,
+              probeable ? h('button', { type: 'button', disabled: rowBlocked, onClick: () => probeRow(route.route, model.id), style: smallButton }, t(row.pendingAction === 'probe' ? 'probing' : 'probe')) : null,
+              row.pendingAction === 'probe' ? progress(t('probing')) : null,
               feedback,
               probeView(route.route, model.id, row.probe, row.pendingAction))
           }
@@ -478,6 +555,8 @@ window.__ModuleLoader__.load({
               const from = names?.[scoped ? 1 : 0]?.toLowerCase()
               const identity = JSON.stringify([route, from])
               if (parts.length !== 2 || !from || !to || (scoped && (names.length !== 2 || !route)) || (!scoped && left.includes('|'))
+                || from.length > 128 || to.length > 128 || route?.length > 128 || to.includes('|')
+                || seen.size >= state.fields?.[scoped ? 'routeModelAliases' : 'modelAliases']?.max
                 || /[\u0000-\u001f]/.test(line) || seen.has(identity)) { errors.push(index + 1); return }
               seen.add(identity)
               if (scoped) {
@@ -508,7 +587,7 @@ window.__ModuleLoader__.load({
           const modelNotes = (model) => h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } },
             model.inputLimit !== undefined ? h('div', {}, `${t('inputLimit')}: ${model.inputLimit} · ${word(`scope${model.inputScope ?? 'unconfirmed'}`, model.inputScope ?? 'unconfirmed')}`) : null,
             ...(model.warnings ?? []).map((warning) => h('div', { key: warning, role: 'alert' }, word(`warning${warning}`, warning))))
-          const levelsOf = (preset) => (preset?.levels ?? []).filter((level) => level !== 'off').join('/')
+          const levelsOf = (preset) => (preset?.levels ?? []).join('/')
           const optionLabel = (key, id) => {
             if (key === 'reasoningPreset') return id === 'none' ? t('presetNone') : `${id} · ${levelsOf(state.presets?.[id])}`
             return t(`strategy${id[0].toUpperCase()}${id.slice(1)}`)
@@ -516,13 +595,18 @@ window.__ModuleLoader__.load({
           const fieldFrame = (key, control) => h('div', { key, style: { ...autoColumns(235), alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
             h('div', {}, h('div', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 500 } }, t(`${key}Label`)), h('div', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, marginTop: 3 } }, t(`${key}Hint`))),
             control)
-          const textControl = (key, type, meta) => fieldFrame(key, h('input', {
-            type, 'data-config-key': key, value: shown[key] ?? '', min: meta?.min, max: meta?.max, step: type === 'number' ? '1' : undefined,
-            disabled: !editing || busy, style: inputStyle, 'aria-label': t(`${key}Label`),
-            onChange: (event) => edit(key, type === 'number' ? (event.currentTarget.value === '' ? '' : event.currentTarget.valueAsNumber) : event.currentTarget.value),
-          }))
+          const textControl = (key, type, meta) => {
+            const error = own(draft, key) && !valid(key, draft[key])
+            return fieldFrame(key, h('div', { style: { minWidth: 0 } }, h('input', {
+              type, 'data-config-key': key, value: shown[key] ?? '', min: meta?.min, max: meta?.max, step: type === 'number' ? '1' : undefined,
+              disabled: !editing || busy, style: inputStyle, 'aria-label': t(`${key}Label`),
+              'aria-invalid': error, 'aria-describedby': error ? `${key}-error` : undefined,
+              onChange: (event) => edit(key, type === 'number' ? (event.currentTarget.value === '' ? '' : event.currentTarget.valueAsNumber) : event.currentTarget.value),
+            }), error ? h('div', { id: `${key}-error`, role: 'alert', style: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' } },
+              type === 'number' ? `${t('range')}: ${meta.min} – ${meta.max}` : t('invalid')) : null))
+          }
           const toggleControl = (key) => fieldFrame(key, h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 8, justifySelf: 'start' } },
-            h('input', { type: 'checkbox', 'data-config-key': key, 'aria-label': t(`${key}Label`), checked: shown[key] === true, disabled: !editing || busy, onChange: (event) => edit(key, event.currentTarget.checked), style: { width: 18, height: 18, accentColor: 'var(--dsw-alias-brand-primary)' } }),
+            h('input', { type: 'checkbox', role: 'switch', 'aria-checked': shown[key] === true, 'data-config-key': key, 'aria-label': t(`${key}Label`), checked: shown[key] === true, disabled: !editing || busy, onChange: (event) => edit(key, event.currentTarget.checked), style: { width: 18, height: 18, accentColor: 'var(--dsw-alias-brand-primary)' } }),
             t(shown[key] === true ? 'on' : 'off')))
           const selectControl = (key, meta) => fieldFrame(key, h('select', { 'data-config-key': key, 'aria-label': t(`${key}Label`), value: shown[key] ?? '', disabled: !editing || busy, onChange: (event) => edit(key, event.currentTarget.value), style: inputStyle },
             ...meta.values.map((id) => h('option', { value: id, key: id }, optionLabel(key, id)))))
@@ -577,8 +661,12 @@ window.__ModuleLoader__.load({
             h('div', { style: { ...muted, lineHeight: 1.8, marginTop: 8 } },
               model.matched === undefined ? null : h('div', {}, t(model.matched === false ? 'unmatched' : 'matched')),
               ...FIELD_NAMES.map((field) => h('div', { key: field }, `${t(`field${field}`)}: ${cell(model.fields[field])}`)),
-              modelNotes(model), reasoningTools(route, model, model.fields.reasoningEfforts)))
-          const scanning = rescanState === 'rescanning'
+              modelNotes(model), reasoningTools(route, model, model.fields.reasoningEfforts),
+              h('button', { type: 'button', disabled: lookingUp, style: { ...smallButton, marginTop: 6 }, onClick: () => {
+                setLookupName(model.id); setLookupRoute(route.route); setLookupResult(null)
+                if (checkingOverwrite) setRescanState('')
+                setPage('lookupPage')
+              } }, t('lookupFromRow'))))
           const refresh = (local) => { setRescanState(''); return loadReport(local) }
           const overview = h('section', { hidden: page !== 'overview', 'aria-label': t('overview') },
             ready ? h('div', { style: { ...rowStyle, margin: '14px 0' } },
@@ -592,9 +680,15 @@ window.__ModuleLoader__.load({
             h('div', { style: { ...rowStyle, marginTop: 16 } },
               h('strong', { style: { marginRight: 'auto' } }, t(!report || report.localOnly ? 'savedView' : 'report')),
               h('button', { type: 'button', disabled: reportBusy || scanning, onClick: () => refresh(false), style: primaryButton }, t(reportBusy ? 'reportLoading' : 'reportLoad')),
-              h('button', { type: 'button', disabled: reportBusy || scanning || effective.enabled === false, onClick: rescan, style: secondaryButton }, t(scanning ? 'rescanning' : 'rescan'))),
-            h('p', { style: muted }, t(effective.dryRun ? 'previewNote' : 'reportNote')),
-            rescanState && !scanning ? h('p', { role: 'status' },
+              h('button', { type: 'button', disabled: detectionBlocked || checkingOverwrite, onClick: rescan, style: secondaryButton }, t(scanning ? 'rescanning' : 'rescan'))),
+            scanning || reportBusy ? progress(t(scanning ? 'rescanning' : 'reportLoading')) : null,
+            checkingOverwrite ? h('div', { role: 'group', 'aria-label': t('confirmOverwrite'), style: { ...panel, paddingBottom: 12 } },
+              h('p', { role: 'alert' }, t('overwriteWarning')),
+              h('div', { style: rowStyle },
+                h('button', { type: 'button', onClick: () => setRescanState(''), style: secondaryButton }, t('cancel')),
+                h('button', { type: 'button', disabled: detectionBlocked, onClick: rescan, style: primaryButton }, t('confirmOverwrite'))))
+              : h('p', { style: muted }, t(policyChanged ? 'pendingPolicy' : effective.dryRun ? 'previewNote' : 'reportNote')),
+            rescanState && !scanning && !checkingOverwrite ? h('p', { role: 'status' },
               t(rescanState === 'rescanDone' && effective.dryRun ? 'previewDone' : rescanState),
               rescanState === 'rescanDone' ? ` · ${t('missingCount')} ${gaps}` : null) : null,
             report?.failed ? h('p', { role: 'alert' }, t('reportFailed')) : null,
@@ -620,23 +714,28 @@ window.__ModuleLoader__.load({
                 group.id === 'reasoning' ? h('p', { 'data-discovery-reasoning-note': 'true', style: { margin: '8px 0 12px', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('discoveryReasoningNote')) : null)
             }) : []))
           const releaseNotes = updateState.notes?.trim()
-          return h('section', { 'aria-label': t('title'), style: { width: '100%', minWidth: 0, boxSizing: 'border-box', overflowWrap: 'anywhere', color: 'var(--dsw-alias-label-primary)', fontSize: 14 } },
+          return h('section', { className: 'mcd-settings', 'aria-label': t('title'), style: { width: '100%', minWidth: 0, boxSizing: 'border-box', overflowWrap: 'anywhere', color: 'var(--dsw-alias-label-primary)', fontSize: 14 } },
+            h('style', {}, '.mcd-settings button:disabled { opacity: .55; cursor: not-allowed !important } .mcd-settings [aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary) !important }'),
             h('div', { role: 'group', 'aria-label': t('title'), style: { ...autoColumns(116), gap: 4, padding: 4, background: 'var(--dsw-alias-bg-layer-1)', borderRadius: 10 } },
-              ...menu.map((id) => h('button', { key: id, type: 'button', 'aria-pressed': page === id, onClick: () => setPage(id),
+              ...menu.map((id) => h('button', { key: id, type: 'button', 'aria-pressed': page === id, onClick: () => {
+                if (checkingOverwrite) setRescanState('')
+                setPage(id)
+              },
                 style: { ...secondaryButton, borderColor: 'transparent', ...(page === id ? { ...highlight, background: 'var(--dsw-alias-bg-base)', border: rule } : {}) },
               }, t(id), id === 'versions' && updateState.available ? h('span', { title: t('availableUpdate'), style: highlight }, ' •') : null))),
             state.phase === 'loading' ? h('p', { role: 'status' }, t('loading')) : null,
             state.phase === 'failed' ? h('p', { role: 'alert' }, t('loadFailed')) : null,
             ready && !state.writable ? h('p', { role: 'status' }, t('readOnly')) : null,
-            touched.some((key) => key === 'modelAliases' || key === 'routeModelAliases') ? h('p', { role: 'status' }, t('aliasesPending')) : null,
+            touched.some((key) => key === 'modelAliases' || key === 'routeModelAliases') ? h('p', { role: 'status', hidden: page !== 'lookupPage', style: muted }, t('aliasesPending')) : null,
             overview, settings,
             h('section', { 'aria-label': t('lookupPage'), hidden: page !== 'lookupPage', style: { marginTop: 16 } },
               h('div', { style: { fontWeight: 500, marginBottom: 6 } }, t('lookup')),
               h('p', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t('lookupRouteHint')),
               h('div', { style: rowStyle },
-                h('input', { type: 'text', disabled: lookingUp, value: lookupName, placeholder: t('lookupPlaceholder'), 'aria-label': t('lookup'), style: { ...inputStyle, flex: '1 1 220px', minWidth: 0 }, onChange: (event) => { setLookupName(event.currentTarget.value); setLookupResult(null) } }),
-                h('input', { type: 'text', disabled: lookingUp, value: lookupRoute, placeholder: t('lookupRoute'), 'aria-label': t('lookupRoute'), style: { ...inputStyle, flex: '1 1 220px', minWidth: 0 }, onChange: (event) => { setLookupRoute(event.currentTarget.value); setLookupResult(null) } }),
-                h('button', { type: 'button', disabled: lookingUp || !lookupName.trim(), onClick: runLookup, style: secondaryButton }, t(lookingUp ? 'lookingUp' : 'lookupRun'))),
+                h('input', { type: 'text', disabled: lookingUp, value: lookupName, onKeyDown: lookupOnEnter, placeholder: t('lookupPlaceholder'), 'aria-label': t('lookup'), style: { ...inputStyle, flex: '1 1 220px', minWidth: 0 }, onChange: (event) => { setLookupName(event.currentTarget.value); setLookupResult(null) } }),
+                h('input', { type: 'text', disabled: lookingUp, value: lookupRoute, onKeyDown: lookupOnEnter, placeholder: t('lookupRoute'), 'aria-label': t('lookupRoute'), style: { ...inputStyle, flex: '1 1 220px', minWidth: 0 }, onChange: (event) => { setLookupRoute(event.currentTarget.value); setLookupResult(null) } }),
+                h('button', { type: 'button', disabled: busy || lookingUp || !lookupName.trim(), onClick: runLookup, style: primaryButton }, t(lookingUp ? 'lookingUp' : 'lookupRun'))),
+                lookingUp ? progress(t('lookingUp')) : null,
                 lookupResult?.failed ? h('p', { role: 'alert' }, t('lookupFailed')) : null,
                 lookupResult && !lookupResult.failed ? h('div', { style: { marginTop: 8 } },
                   h('div', {}, `${lookupResult.model} · ${lookupResult.status === 'resolved' ? t('matched') : word(`reason${lookupResult.status}`, lookupResult.status)}${lookupResult.aliased ? ` · ${t('aliased')}` : ''}`),
@@ -646,6 +745,7 @@ window.__ModuleLoader__.load({
             h('section', { 'aria-label': t('versions'), hidden: page !== 'versions', style: { marginTop: 16 } },
               h('h4', { style: { margin: '0 0 8px', fontSize: 14 } }, t('updates')),
               described('updateCheckOnStartup') ? control('updateCheckOnStartup') : null,
+              checking || installing ? progress(t(installing ? 'installing' : 'checking')) : null,
               h('p', { role: 'status', 'aria-live': 'polite', style: { color: 'var(--dsw-alias-label-secondary)' } }, t(updateState.status ?? 'unchecked')),
               updateState.currentVersion ? h('p', {}, `${t('current')}: ${updateState.currentVersion}`) : null,
               updateState.version ? h('p', {}, `${t('latest')}: ${updateState.version}`) : null,
@@ -668,7 +768,7 @@ window.__ModuleLoader__.load({
               message ? h('p', { role: message === 'saved' || message === 'resetStaged' ? 'status' : 'alert' }, describe(message)) : null,
               h('div', { style: rowStyle },
                 changed ? h('span', { role: 'status', style: muted }, `${t('pending')} · ${touched.length}`) : null,
-                h('button', { type: 'button', disabled: !editing || busy || !changed || invalidAliases, onClick: save, style: primaryButton }, t(busy ? 'saving' : 'save')),
+                h('button', { type: 'button', disabled: !editing || busy || scanning || rowBusy || lookingUp || !changed || invalidKeys.length > 0, onClick: save, style: primaryButton }, t(busy ? 'saving' : message === 'saveWarning' ? 'saveOverwrite' : 'save')),
                 changed ? h('button', { type: 'button', disabled: busy, onClick: discard, style: secondaryButton }, t('discard')) : null,
                 h('button', { type: 'button', hidden: page !== 'preferences', disabled: !canResetAll, onClick: resetAll, style: { ...secondaryButton, marginLeft: 'auto' } }, t('resetAll')))) : null)
         }

@@ -28,17 +28,21 @@ node scripts/run-tests.mjs
 | `state.test.mjs` | 来源回执、Host 路由的鉴权头、设置存储与校验 |
 | `updates.test.mjs` | 更新检查，以及设置页的保存、更新、别名、报告 |
 | `discovery.test.mjs` | `llm.discoverModels` 包装 |
+| `client-capabilities.test.mjs` | 模型概览、试查、设置交互和刷新 |
+| `identity.test.mjs`、`route-aliases.test.mjs`、`siblings.test.mjs` | 规范名、按渠道映射、快照和变体隔离 |
+| `limit-semantics.test.mjs` | 输入上限与总窗口的区别、目录缓存版本 |
 | `diagnostics.test.mjs` | 日志脱敏与轮转 |
 
 `scripts/live-probe.mjs` 不属于自动测试，是一个只读脚本：向一个公开的 OpenAI 兼容地址请求模型列表并打印解析结果，用来肉眼核对解析器。运行 `node scripts/live-probe.mjs [baseURL]`，不读取任何凭据。它放在 `scripts/` 而不是 `test/`，避免被测试入口当成测试执行。`scripts/` 不随包发布。
 
 离线测试不等于界面验收。改动设置页、`llm.discoverModels` 包装或插件管理器调用时，要在真实的 DSH 里检查一遍。
 
-### 尚待在真实 DSH 里验证
+### DSH 升级验收
 
-- 设置页里通过 `remote.pluginManager` 取得插件管理器；取不到时页面会提示手动安装目标，但这个取法没有在真实 DSH 里验证过。
-- `installBundle` 的返回结构按文档类型编写，实际的「需要重启」「需要批准脚本」提示没有真实验证过。
-- 「获取可用模型」的包装依赖 DSH 的 `llm.discoverModels` 与 `llm.listConfigurableProviders`，DSH 升级后需要重新验证。
+1. 对照运行时版本和迁移指南，核对 Host 的 `settings`、`credentials`、`llm`，以及 Client 的 `plugins.bundle.config`。按安装来源确认实际加载的副本与版本，不能只看已启用开关。
+2. 用测试渠道导入模型。核对原生草稿的容量和模态；取消不写入。再保存并查看插件概览里的推理等级。确认外部设置更新不丢失正在编辑的草稿，详见[接口边界](dsh-discovery-proposal.md)。
+3. 验证试查能区分同名渠道别名，手动重扫能反映新增目录记录，部分渠道失败与写入被拒绝不会误报为完整成功。不要使用真实计费探测代替离线测试。
+4. 在独立安装副本核对 `remote.pluginManager.installBundle` 返回的生效、重启及待批准状态。开发链接应隐藏更新入口，不要直接替换工作目录。
 
 ## 打包
 
@@ -137,15 +141,9 @@ gitleaks 的配置是仓库根目录的 `.gitleaks.toml`：保留全部默认规
 
 ## 本地开发安装
 
-不要用 profile 的 `link:` 依赖安装正在开发的插件，再通过设置页或插件市场更新它。`link:` 在 `node_modules` 里是指向工作目录的 Junction。Windows 上插件管理器（pnpm）替换这个目录时报 `EPERM`；失败之后，开发目录的 `.git` 里曾三次少了 `HEAD`、`config`、`index`，工作区文件没有受损，`objects` 和 `refs` 也在。
+`link:` 指向工作目录，Windows 上可能通过 Junction 连接。请直接在仓库中维护代码，避免通过插件市场或安装命令覆盖链接目标。插件检测到开发检出目录时不提供一键更新（见[架构](architecture.md)）。
 
-原因是推断，没有复现：pnpm 的 `renameOverwrite` 在重命名遇到 `EPERM` 时，会对目标路径执行 `rimraf` 并忽略它的错误，然后重试约 60 秒。目标是 Junction 时，`rimraf` 可能沿链接删开发目录，在 Git 的只读对象文件处停下，缺失的文件正好是目录顺序里排在 `objects` 之前的那几个。在隔离目录里用同一版 pnpm 做过替换 `link:`、移除依赖、残留 Junction 后重装三种复现，pnpm 都报「已是最新」，没有走到替换步骤。
-
-做法：
-
-- 测试安装流程时，用开发目录的副本，或先摘掉 Junction：`cmd /c rmdir <node_modules 里的路径>`。不要对 Junction 做递归删除。
-- 插件检测到自己位于开发检出目录时不提供更新（见[架构](architecture.md)）。更新开发副本，直接在工作目录里用 git。
-- 如果 `git` 报「不是 Git 仓库」，先看 `.git` 里是否少了 `HEAD`、`config`、`index`。已推送的内容都在 GitHub 上，不需要事先备份：补回这三个文件（`HEAD` 写 `ref: refs/heads/main`，`config` 配好 `origin`），再 `git reset` 重建索引，或者直接重新克隆。要留意的只有尚未推送的提交和标签，先确认 `git log origin/main..HEAD` 还能看到它们。
+测试安装、更新和卸载时，使用隔离 profile 和仓库副本。清理前核对链接目标，勿对 Junction 递归删除。若工作目录或 Git 元数据异常，先备份未提交改动、未推送提交和标签，再评估恢复方案。
 
 ## 排错与经验
 

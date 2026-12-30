@@ -46,7 +46,7 @@ function resolveWith(document, name, options) {
   return resolveName(toLookup(index), name, options)
 }
 
-test('matchKey drops the provider prefix and every separator', () => {
+test('matchKey drops the provider prefix and cosmetic separators only', () => {
   assert.equal(matchKey('gpt-6.1-sol'), 'gpt61sol')
   assert.equal(matchKey('GPT-6.1-SOL'), 'gpt61sol')
   assert.equal(matchKey('gpt_6_1_sol'), 'gpt61sol')
@@ -55,6 +55,21 @@ test('matchKey drops the provider prefix and every separator', () => {
   assert.equal(matchKey('anthropic/claude-sonnet-4-5'), 'claudesonnet45')
   assert.equal(matchKey(''), '')
   assert.equal(matchKey(undefined), '')
+  assert.notEqual(matchKey('model+'), matchKey('model'))
+  assert.notEqual(matchKey('model-精简版'), matchKey('model'))
+})
+
+test('catalog indexes map keys and canonical ids but never merges a channel variant into its base', () => {
+  const lookup = toLookup(buildIndex({ one: { models: {
+    deployed: { canonical_model_id: 'vendor/model', limit: { context: 16000 } },
+    'model:free': { canonical_model_id: 'vendor/model', limit: { context: 2000 } },
+  } } }))
+  for (const name of ['deployed', 'vendor/model']) {
+    const answer = resolveName(lookup, name)
+    assert.equal(answer.safe.contextWindow, 16000)
+    assert.equal(answer.entries, 1)
+  }
+  assert.equal(resolveName(lookup, 'model:free').safe.contextWindow, 2000)
 })
 
 test('a name no entry carries resolves to unknown, never a guess', () => {

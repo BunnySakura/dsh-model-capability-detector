@@ -12,8 +12,8 @@ import { test } from 'node:test'
 import { buildIndex, toLookup } from '../lib/catalog.js'
 import { capabilitiesOf } from '../lib/detect.js'
 import { buildOfficialRecords, readVendors, resolveOfficial } from '../lib/official.js'
-import { UPGRADE_BELOW_RANK, hasUpgradable, isPlaceholder, mergeDetected } from '../lib/plan.js'
-import { PRESET_IDS, PRESETS, cleanEfforts, isDshTemplate, presetEfforts, readPresets } from '../lib/presets.js'
+import { UPGRADE_BELOW_RANK, hasUpgradable, mergeDetected } from '../lib/plan.js'
+import { PRESET_IDS, PRESETS, cleanEfforts, presetEfforts, readPresets } from '../lib/presets.js'
 import { PROBE_LEVELS, completionsUrl, probeModel, showsReasoning } from '../lib/probe.js'
 import { createSettingsStore, describeFields, validateField } from '../lib/settings.js'
 import { buildSourceIndex, toSourceLookup } from '../lib/sources.js'
@@ -464,15 +464,11 @@ const real = (kind, value = { off: null, low: 'low', high: 'high', max: 'max' })
 const runTemplate = (resolve, extra = {}, row = { id: 'm', reasoningEfforts: structuredClone(TEMPLATE) }) =>
   run(resolve, undefined, new Map(), { r: { models: [row] } }, { upgrade: true, ...extra })
 
-test('only the exact template the model page writes counts as a placeholder', () => {
-  assert.equal(isDshTemplate(TEMPLATE), true)
-  assert.equal(isDshTemplate({ high: 'high', medium: 'medium', low: 'low', off: null }), true, 'key order is irrelevant')
-  for (const value of [undefined, null, false, [], {}, { low: 'low', medium: 'medium', high: 'high' }, { ...TEMPLATE, max: 'max' },
-    { ...TEMPLATE, high: 'HIGH' }, { ...TEMPLATE, off: 'none' }, { off: null, low: 'low', high: 'high' }]) {
-    assert.equal(isDshTemplate(value), false, JSON.stringify(value))
-  }
-  assert.equal(isPlaceholder('reasoningEfforts', TEMPLATE), true)
-  assert.equal(isPlaceholder('contextWindow', TEMPLATE), false, 'only the reasoning field has a template')
+test('the DSH 0.4 template does not imply support for Off', () => {
+  const current = { low: 'low', medium: 'medium', high: 'high' }
+  const result = runTemplate(real('official-verified'), {}, { id: 'm', reasoningEfforts: current })
+  assert.deepEqual(result.providers.r.models[0].reasoningEfforts, current)
+  assert.deepEqual(result.provenance, [])
 })
 
 test('existing template-shaped values without a receipt are preserved for every source', () => {

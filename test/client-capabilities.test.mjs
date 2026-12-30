@@ -5,9 +5,11 @@ import { runInNewContext } from 'node:vm'
 
 // Same hook/event fixture as updates.test.mjs: exercises callbacks and requests,
 // not a visual renderer or a preview of the running Harness page.
-async function mount({ reportFails = false, dryRun = false } = {}) {
+async function mount({ reportFails = false, dryRun = false, overwrite = false } = {}) {
   let definition, Component, cursor = 0
   const hooks = [], effects = [], posts = [], views = []
+  const events = new Map(), snapshot = { revision: 1, settingsNs: 'custom-models' }
+  const listen = (name, listener) => { events.set(name, listener); return () => events.delete(name) }
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) { const slot = cursor++; if (!(slot in hooks)) hooks[slot] = initial; return [hooks[slot], (next) => { hooks[slot] = typeof next === 'function' ? next(hooks[slot]) : next }] },
@@ -15,7 +17,7 @@ async function mount({ reportFails = false, dryRun = false } = {}) {
     useEffect(effect) { const slot = cursor++; if (!effects[slot]) effects[slot] = effect() },
   }
   let dictionaries
-  const fields = { modelAliases: { type: 'aliases' }, routeModelAliases: { type: 'route-aliases' } }
+  const fields = { modelAliases: { type: 'aliases', max: 64 }, routeModelAliases: { type: 'route-aliases', max: 64 }, dryRun: { type: 'boolean' }, timeoutMs: { type: 'integer', min: 1, max: 600000 } }
   const effective = { modelAliases: { global: 'canonical-global' }, routeModelAliases: { RouteA: { deployment: 'canonical-a' } } }
   const info = (value, scope, tier = 'official') => ({ state: 'set', value, scope, tier })
   const model = { id: 'deployment', warnings: ['output-exceeds-context'], inputLimit: 80000, inputScope: 'channel-declared', fields: {
@@ -28,7 +30,7 @@ async function mount({ reportFails = false, dryRun = false } = {}) {
     if (body) posts.push(body)
     if (path.endsWith('/settings')) {
       if (body) Object.assign(effective, body.set)
-      return Response.json({ ok: true, revision: 'r', writable: true, fields, effective: { ...effective, dryRun }, defaults: { modelAliases: {}, routeModelAliases: {} }, overrides: effective })
+      return Response.json({ ok: true, revision: 'r', writable: true, fields, effective: { dryRun, overwrite, ...effective }, defaults: { modelAliases: {}, routeModelAliases: {} }, overrides: effective })
     }
     if (path.endsWith('/detector')) {
       if (body?.action === 'rescan') return Response.json({ ok: true })
@@ -38,7 +40,7 @@ async function mount({ reportFails = false, dryRun = false } = {}) {
       if (reportFails) return Response.json({ ok: false }, { status: 500 })
       const full = { ...model, id: 'complete', fields: { ...model.fields, reasoningEfforts: info(false, 'model-spec') } }
       const partial = view === 'local' ? model : { ...model, fields: { ...model.fields, reasoningEfforts: { state: 'found', value: { high: 'high' } } } }
-      return Response.json({ ok: true, localOnly: view === 'local', routes: [{ route: 'RouteA', models: [partial, full] }] })
+      return Response.json({ ...snapshot, ok: true, localOnly: view === 'local', routes: [{ route: 'RouteA', models: [partial, full] }] })
     }
     return Response.json({ status: 'unchecked' })
   }
@@ -46,7 +48,8 @@ async function mount({ reportFails = false, dryRun = false } = {}) {
     window: { __ModuleLoader__: { load: (value) => { definition = value } } },
     document: { baseURI: 'http://127.0.0.1:8465/' }, URL, fetch, Date, Number, JSON, Object, Array, Set,
   })
-  definition.factory(() => React).apply({ effect: (fn) => fn(), locale: {
+  definition.factory(() => React).apply({ effect: (fn) => fn(), on: listen,
+    inject: (_services, fn) => fn({ effect: (effect) => effect(), remote: { $on: listen } }), locale: {
     register: (_namespace, value) => { dictionaries = value }, bind: () => (key) => key,
   }, slots: { inject: (_name, fn) => fn(), register: (_options, component) => { Component = component } } })
   const page = Component({ view: 'page' })
@@ -54,10 +57,48 @@ async function mount({ reportFails = false, dryRun = false } = {}) {
   const render = () => { cursor = 0; return flatten(page.type(page.props)) }
   render(); await new Promise((resolve) => setImmediate(resolve))
   return { render, posts, dictionaries, views,
+    reset: () => events.get('connection/reset')(),
+    change(ns, revision) {
+      if (ns === snapshot.settingsNs) {
+        snapshot.revision = revision
+        model.fields.reasoningEfforts = info({ low: 'low', high: 'high' }, 'model-spec')
+      }
+      events.get('settings/document-updated')(ns, revision)
+    },
+    unmount: () => effects.forEach((dispose) => dispose?.()),
     control: (nodes, key) => nodes.find((node) => node.props['data-config-key'] === key),
     button: (nodes, key) => nodes.find((node) => node.type === 'button' && node.children.includes(key)),
   }
 }
+
+test('live model changes refresh only saved values, preserve edits, and stop on unmount', async () => {
+  const page = await mount()
+  page.control(page.render(), 'modelAliases').props.onChange({ currentTarget: { value: 'draft = one' } })
+  page.change('unrelated', 2)
+  assert.deepEqual(page.views, ['local'])
+  page.change('custom-models', 2)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(page.render().some((node) => node.children.includes('low/high')))
+  assert.equal(page.control(page.render(), 'modelAliases').props.value, 'draft = one')
+  page.change('custom-models', 2)
+  assert.deepEqual(page.views, ['local', 'local'])
+  page.reset()
+  await new Promise((resolve) => setImmediate(resolve))
+  page.unmount()
+  page.change('custom-models', 3)
+  assert.deepEqual(page.views, ['local', 'local', 'local'])
+  assert.deepEqual(page.posts, [])
+})
+
+test('writes racing a full report coalesce into one local refresh without replaying online requests', async () => {
+  const page = await mount()
+  const pending = page.button(page.render(), 'reportLoad').props.onClick()
+  page.change('custom-models', 2)
+  page.change('custom-models', 3)
+  await pending
+  assert.deepEqual(page.views, ['local', null, 'local'])
+  assert.ok(page.render().some((node) => node.children.includes('low/high')))
+})
 
 for (const key of ['modelAliases', 'routeModelAliases']) test(`${key} rejects malformed and duplicate lines without silently saving a subset`, async () => {
   const page = await mount()
@@ -178,4 +219,65 @@ test('a successful rescan with failed report refresh does not claim the report w
   assert.ok(nodes.some((node) => node.children.includes('rescanReportFailed')))
   assert.ok(nodes.some((node) => node.props.role === 'alert' && node.children.includes('reportFailed')))
   assert.equal(nodes.some((node) => node.children.includes('rescanDone')), false)
+})
+
+test('model details prefill both lookup fields without a request; Enter respects IME composition', async () => {
+  const page = await mount()
+  const input = (label) => page.render().find((node) => node.type === 'input' && node.props['aria-label'] === label)
+  input('lookupRoute').props.onChange({ currentTarget: { value: 'different route' } })
+  page.button(page.render(), 'lookupFromRow').props.onClick()
+  assert.equal(page.button(page.render(), 'lookupPage').props['aria-pressed'], true)
+  assert.equal(input('lookupRoute').props.value, 'RouteA')
+  assert.equal(input('lookup').props.value, 'deployment')
+  input('lookup').props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true } })
+  assert.deepEqual(page.posts, [])
+  input('lookupRoute').props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(page.posts, [{ action: 'lookup', model: 'deployment', route: 'RouteA' }])
+})
+
+test('overwrite requires confirmation, but preview does not; pending policy edits block rescans', async () => {
+  const page = await mount({ overwrite: true })
+  const click = (key) => page.button(page.render(), key).props.onClick()
+  await click('rescan')
+  assert.ok(page.button(page.render(), 'confirmOverwrite'))
+  click('cancel')
+  assert.equal(page.button(page.render(), 'confirmOverwrite'), undefined)
+  page.control(page.render(), 'dryRun').props.onChange({ currentTarget: { checked: true } })
+  assert.equal(page.button(page.render(), 'rescan').props.disabled, true)
+  await click('rescan')
+  assert.deepEqual(page.posts, [])
+  click('discard')
+  await click('rescan')
+  assert.deepEqual(page.posts, [])
+  await click('confirmOverwrite')
+  assert.deepEqual(page.posts, [{ action: 'rescan' }])
+  const preview = await mount({ overwrite: true, dryRun: true })
+  await preview.button(preview.render(), 'rescan').props.onClick()
+  assert.deepEqual(preview.posts, [{ action: 'rescan' }])
+})
+
+test('leaving preview while overwrite is enabled requires a second save action', async () => {
+  const page = await mount({ overwrite: true, dryRun: true })
+  page.control(page.render(), 'dryRun').props.onChange({ currentTarget: { checked: false } })
+  await page.button(page.render(), 'save').props.onClick()
+  assert.deepEqual(page.posts, [])
+  await page.button(page.render(), 'saveOverwrite').props.onClick()
+  assert.equal(page.posts.length, 1)
+  assert.equal(page.posts[0].set.dryRun, false)
+})
+
+test('range and alias limits mark invalid inputs before saving', async () => {
+  const page = await mount()
+  const field = (key) => page.control(page.render(), key).props
+  field('timeoutMs').onChange({ currentTarget: { value: '0', valueAsNumber: 0 } })
+  assert.equal(field('timeoutMs')['aria-invalid'], true)
+  assert.ok(page.render().some((node) => node.children.includes('range: 1 – 600000')))
+  assert.equal(page.button(page.render(), 'save').props.disabled, true)
+  field('timeoutMs').onChange({ currentTarget: { value: '1', valueAsNumber: 1 } })
+  assert.equal(page.button(page.render(), 'save').props.disabled, false)
+  for (const value of ['a = b|c', `a = ${'x'.repeat(129)}`, Array.from({ length: 65 }, (_, i) => `m${i} = valid`).join('\n')]) {
+    field('modelAliases').onChange({ currentTarget: { value } })
+    assert.equal(field('modelAliases')['aria-invalid'], true)
+  }
 })

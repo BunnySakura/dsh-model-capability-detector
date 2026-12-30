@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bridgeDiscovery, createDiscoveryCache, waitWithSignal } from '../lib/discovery.js'
 import { readJsonResponse } from '../lib/http.js'
+import { mergeDetected } from '../lib/plan.js'
 
 function context(llm) {
   const cleanups = []
@@ -45,6 +46,9 @@ test('discovery cache separates endpoints, protocols, credentials and headers wi
   const cache = createDiscoveryCache()
   const target = { baseURL: 'https://gateway.test/v1', api: 'openai-responses', apiKey: 'test-secret', headers: { tenant: 'a' } }
   cache.put(target, [{ id: 'alpha', contextWindow: 64000 }])
+  assert.deepEqual(cache.get({ ...target, baseURL: `${target.baseURL}/` }), cache.get(target))
+  cache.put({ ...target, baseURL: `${target.baseURL}?tenant=a/` }, [{ id: 'other' }])
+  assert.equal(cache.get({ ...target, baseURL: `${target.baseURL}?tenant=a` }), undefined)
   for (const change of [{ apiKey: 'different' }, { baseURL: 'https://other.test' }, { api: 'anthropic-messages' }, { headers: { tenant: 'b' } }]) {
     assert.equal(cache.get({ ...target, ...change }), undefined)
   }
@@ -64,6 +68,48 @@ test('discovery failures return a safe message without retrying the original req
     return true
   })
   ctx.cleanups.forEach((fn) => fn())
+})
+
+test('a provider row shadowing a dictionary entry stays with its native discovery', async () => {
+  const llm = {
+    discoverModels: async () => [{ id: 'native' }],
+    listConfigurableProviders: () => [{ provider: 'team', settingsNs: 'team-row', declared: true }],
+  }
+  const ctx = context(llm)
+  bridgeDiscovery(ctx, { settingsNs: 'llm-pi-ai', discover: async () => assert.fail('not a dictionary route') })
+  assert.deepEqual(await llm.discoverModels('llm-pi-ai', { provider: 'team', baseURL: 'https://gateway.test' }), [{ id: 'native' }])
+  ctx.cleanups.forEach((fn) => fn())
+  bridgeDiscovery(context(Object.freeze(llm)), { settingsNs: 'llm-pi-ai' })
+  assert.deepEqual(await llm.discoverModels('llm-pi-ai', {}), [{ id: 'native' }])
+})
+
+test('cancelling a discovery neither retries nor reports a provider failure', async () => {
+  const controller = new AbortController()
+  const llm = { discoverModels: async () => assert.fail('unexpected retry'), listConfigurableProviders: () => [] }
+  const ctx = context(llm)
+  let attempts = 0
+  bridgeDiscovery(ctx, { settingsNs: 'llm-pi-ai', discover: async () => {
+    attempts++
+    controller.abort()
+    return []
+  }, onError: () => assert.fail('unexpected error report') })
+  const request = () => llm.discoverModels('llm-pi-ai', { baseURL: 'https://gateway.test' }, controller.signal)
+  await assert.rejects(request(), { name: 'AbortError' })
+  await assert.rejects(request(), { name: 'AbortError' })
+  assert.equal(attempts, 1)
+  ctx.cleanups.forEach((fn) => fn())
+})
+
+test('a weak discovery hint cannot turn negative reasoning evidence into a preset', () => {
+  const providers = { team: { models: [{ id: 'm' }] }, native: { modelOverrides: { a: { maxTokens: 1000 } } } }
+  const detected = new Map([['team', new Map([['m', { hints: { reasoning: true }, contextWindow: 32000 }]])]])
+  const result = mergeDetected(providers, detected, false, {
+    resolve: () => ({ reasoningSupport: { state: 'no' } }),
+    preset: { id: 'toggle', efforts: { off: null, high: 'high' } },
+  })
+  assert.deepEqual(result.providers.team.models, [{ id: 'm', contextWindow: 32000 }])
+  assert.deepEqual(result.providers.native, providers.native)
+  assert.deepEqual(result.provenance.map(({ field }) => field), ['contextWindow'])
 })
 
 test('bounded reader counts UTF-8 bytes and cancels a streaming body on overflow', async () => {

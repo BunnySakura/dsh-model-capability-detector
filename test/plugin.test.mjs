@@ -176,7 +176,7 @@ test('fills blank capabilities and keeps configured values', async () => {
     contextWindow: 200000,
     maxTokens: 32000,
     input: ['text', 'image'],
-    reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' },
+    reasoningEfforts: { off: 'none', low: 'low', medium: 'medium', high: 'high' },
   })
   // `beta` already declared a context window; only its missing fields are filled.
   assert.equal(models[1].contextWindow, 1234)
@@ -458,7 +458,7 @@ test('fetch models collects reasoning metadata and reuses it on save without ano
     await settle()
     assert.equal(stub.calls.length, 1, 'saved endpoint and credential match the discovery cache')
     assert.deepEqual(state.providers['example-route'].models[0].reasoningEfforts, {
-      off: null, low: 'low', medium: 'medium', high: 'high',
+      off: 'none', low: 'low', medium: 'medium', high: 'high',
     })
   } finally { cleanups.forEach((fn) => fn()); stub.restore() }
 })
@@ -599,6 +599,94 @@ const call = (routes, input) => {
   }))
 }
 
+test('canonical metadata is a local fallback for unknown IDs, scoped by channel and endpoint', async () => {
+  const routes = new Map()
+  const llm = { discoverModels: async () => [], listConfigurableProviders: () => [] }
+  const ids = ['deployment', 'manual', 'identity', 'deployment:free']
+  const profile = { baseURL: 'https://gateway.test/v1', models: ids.map((id) => ({ id })) }
+  const { ctx, state, cleanups } = createHarness({ routes, llm, providers: { r: profile } })
+  const stub = stubFetch({ data: ids.map((id) => ({ id, canonical_slug: 'deepseek-v4.1-flash-1017' })) })
+  try {
+    apply(ctx, { startupDelayMs: 3600000, modelAliases: { manual: 'unknown-manual-id' }, routeModelAliases: { r: { identity: 'identity' } } })
+    const draft = await llm.discoverModels('llm-pi-ai', { provider: 'r', baseURL: profile.baseURL })
+    assert.deepEqual(draft.map((m) => m.id), ids)
+    assert.deepEqual(draft.map((m) => m.contextWindow), [1048576, undefined, undefined, undefined])
+    assert.equal(state.writes.length, 0)
+    await call(routes, { action: 'rescan' })
+    const saved = state.providers.r.models[0]
+    assert.equal(saved.id, 'deployment')
+    assert.equal(saved.maxTokens, 393216)
+    assert.equal(saved.canonicalId, undefined)
+    const lookup = async (route) => (await call(routes, { action: 'lookup', route, model: 'deployment' })).json()
+    assert.equal((await lookup('r')).aliased, true)
+    assert.equal((await lookup()).status, 'unknown')
+    state.providers.r.baseURL = 'https://other.test/v1'
+    assert.equal((await lookup('r')).status, 'unknown')
+    assert.equal(stub.calls.length, 2)
+  } finally { cleanups.forEach((fn) => fn()); stub.restore() }
+})
+
+test('manual detection refreshes a fresh directory when a new model is missing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mcd-refresh-'))
+  const routes = new Map()
+  const { ctx, state, cleanups } = createHarness({ homePath: home, routes })
+  const original = globalThis.fetch
+  let downloads = 0
+  globalThis.fetch = async (url) => {
+    if (url === 'https://gateway.test/v1/models') return Response.json({ data: [{ id: 'alpha' }] })
+    assert.equal(url, 'https://models.dev/api.json')
+    const id = ++downloads === 1 ? 'older' : 'alpha'
+    return Response.json({ mirror: { models: { [id]: { id, limit: { context: 90000 } } } } })
+  }
+  try {
+    apply(ctx, { startupDelayMs: 3600000, catalogNumericStrategy: 'minimum' })
+    for (let i = 0; i < 2; i++) assert.equal((await (await call(routes, { action: 'lookup', model: 'alpha' })).json()).status, 'unknown')
+    assert.equal(downloads, 1)
+    await call(routes, { action: 'rescan' })
+    assert.equal(downloads, 2)
+    assert.equal(state.providers['example-route'].models[0].contextWindow, 90000)
+  } finally {
+    cleanups.forEach((fn) => fn()); globalThis.fetch = original
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('rescan distinguishes write refusal and channel failures; preview cannot probe', async () => {
+  for (const mode of ['refused', 'partial', 'preview']) {
+    const routes = new Map()
+    const { ctx, cleanups } = createHarness({ routes, rejectWrite: mode === 'refused' })
+    const stub = stubFetch(listing, mode === 'partial' ? { status: 503 } : {})
+    try {
+      apply(ctx, { startupDelayMs: 3600000, catalogFallback: false, dryRun: mode === 'preview', probeEnabled: true })
+      if (mode === 'preview') {
+        const response = await call(routes, { action: 'probe', route: 'example-route', model: 'alpha' })
+        assert.equal((await response.json()).reason, 'dry-run')
+        assert.equal(stub.calls.length, 0)
+      } else {
+        const result = await (await call(routes, { action: 'rescan' })).json()
+        assert.deepEqual(result, mode === 'refused' ? { ok: false, reason: 'refused' } : { ok: true, partial: true })
+      }
+    } finally { cleanups.forEach((fn) => fn()); stub.restore() }
+  }
+})
+
+test('stale reports cannot bill a changed route or apply old reasoning proposals', async () => {
+  const routes = new Map()
+  const { ctx, state, cleanups } = createHarness({ routes })
+  const stub = stubFetch(listing)
+  try {
+    apply(ctx, { startupDelayMs: 3600000, probeEnabled: true })
+    const revision = state.revision++
+    for (const action of ['apply-reasoning', 'probe']) {
+      const response = await call(routes, { action, route: 'example-route', model: 'alpha', revision, preset: 'toggle' })
+      assert.equal(response.status, 409)
+      assert.equal((await response.json()).reason, 'settings-changed')
+    }
+    assert.equal(stub.calls.length, 0)
+    assert.equal(state.writes.length, 0)
+  } finally { cleanups.forEach((fn) => fn()); stub.restore() }
+})
+
 test('local overview reads configured values without resolving missing fields or calling public sources', async () => {
   const routes = new Map()
   const { ctx, state, cleanups } = createHarness({ routes })
@@ -608,6 +696,8 @@ test('local overview reads configured values without resolving missing fields or
     const response = await routes.get(DETECTOR).fetch(new Request('https://local.test/d?view=local'))
     const report = await response.json()
     assert.equal(report.localOnly, true)
+    assert.equal(report.settingsNs, 'llm-pi-ai')
+    assert.equal(report.revision, state.revision)
     const [alpha, beta] = report.routes[0].models
     assert.equal(alpha.fields.contextWindow.reason, 'not-checked')
     assert.equal(beta.fields.contextWindow.value, 1234)

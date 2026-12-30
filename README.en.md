@@ -21,18 +21,18 @@ https://github.com/BunnySakura/dsh-model-capability-detector
 
 To pin a version, append `#<tag>`, for example `#1.4.0`; the tag must already exist on GitHub. A local directory (absolute path) or a `.tgz` archive also works. Installation affects every session in the current profile.
 
-Starting with 1.8.2, the plugin supports DSH `0.3.0-rc.2` and later `0.3.x` releases and retains its previous `0.2.x` compatibility range. The plugin requires Node.js 20.3.0 or later. Your runtime must also meet the Node.js requirements of your DSH release. No build step runs and no install scripts execute.
+Version 1.9.0 adds DSH `^0.4.0-rc.2` while retaining the previous `0.2.x` and `^0.3.0-rc.2` ranges. The plugin requires Node.js 20.3.0 or later. Your runtime must also meet the Node.js requirements of your DSH release. No build step runs and no install scripts execute. If DSH skipped a linked copy at startup, fully quit and restart DSH after updating the directory.
 
 ## Settings
 
 Open **Plugins → Model Capability Detector**.
 
 - **Overview** reads saved settings locally. Search for a channel or model, filter incomplete entries, and expand a model to see sources. Suggestions count as gaps until saved.
-- **Look up** checks a model name and an optional channel ID against aliases and public sources.
+- **Look up** checks a model name and an optional channel ID against aliases and public sources. Expand an Overview row and choose **Look up this model** to prefill both fields. Press Enter or click the lookup button to run it.
 - **Settings** opens with common options expanded. Switching sections preserves edits. Restoring defaults takes effect when you save.
 - **Updates** lets you check for new versions and configure startup checks.
 
-Saved changes take effect immediately except for the startup delay, which applies at the next start.
+Saved changes take effect immediately except for the startup delay, which applies at the next start. Saving settings triggers detection. With overwrite active, saving and manual detection require confirmation outside preview mode. Future automatic scans follow the saved policy without prompting. Filters only change the display, not the scan scope.
 
 You can also give the plugin a `config` in your profile's `cordis.patch.yml`. Precedence, lowest to highest: built-in defaults, `config`, values saved on the settings page. Saved values live in `$DSH_HOME/model-capability-detector/settings.json` and contain only the options below, never secrets.
 
@@ -90,7 +90,9 @@ Each field takes the first available value from this list; higher entries win:
 
 Reasoning levels come only from the provider API and original-provider records. If the provider lists `deepseek-v4.1-flash` while the original provider only documents the dated `deepseek-v4.1-flash-1017`, and every dated snapshot of that vendor states the same levels, the levels are inferred and shown as "Same-line snapshots" in the report. Context window and maximum output are never inferred this way. An original specification describes the model itself and **does not guarantee a third-party provider exposes the same limits**.
 
-When a model name does not match, add one line per alias under **Model name aliases** in the form `provider's name = standard model name`. Aliases match exactly, never chain and only redirect metadata lookup; the request ID stays unchanged. Dates and variants such as `:free` retain their identity. Add an explicit alias only after confirming the base model specifications apply.
+If no explicit alias exists and the original name is unknown, the detector tries the channel's `canonical_model_id`, `canonical_slug` or ID in a keyed model map. Dated snapshots and variants such as `:free` do not fall back to the base model. Meaningful suffixes such as Chinese characters and `+` are preserved.
+
+For an unresolved name, add one line per alias under **Model name aliases** in the form `provider's name = standard model name`. Aliases match exactly, never chain and only redirect metadata lookup; the request ID stays unchanged. An explicit mapping to the same name prevents automatic redirection.
 
 For a deployment name that means different models on different routes, use **Route model aliases**: one `route ID | request model = standard model` per line. Route IDs are case-sensitive; model names are case-insensitive. These mappings take precedence over global aliases and never chain.
 
@@ -134,7 +136,11 @@ The settings page's **Detection report** lists each provider and model with ever
 
 You can also pick **Preset for unknown levels** in the settings, so models the sources agree reason are filled automatically. It is off by default.
 
-**After fetch available models, why do context and image support appear but the reasoning switch stays off?** That is not a detection failure. DSH's discovery reply carries only the context window, maximum output and input types, with no reasoning field, so the model page has nothing to fill. The detector writes the levels into the saved provider configuration instead: save the card, or click **Detect again now**, then reopen the model page to see them; whether any level is known still depends on the sources. The settings page repeats this under the reasoning group. Once DSH adds a reasoning field to its discovery reply, an import can carry the levels directly.
+**Why is reasoning still off after fetching models?** DSH `0.4.0-rc.2` only adopts capacity and input types from discovery. Save the card as-is: the detector fills supported levels when evidence is available, and Overview refreshes saved values automatically. If the native editor still shows an older draft, save your edits and reopen the card. Turning on reasoning first saves a `low/medium/high` template, protected like any manual choice.
+
+**Missing a new model?** Use **Detect again now**. For missing or upgradable fields, this refreshes channel listings and the public catalogs needed for the scan without waiting seven days. Similar names alone do not establish limits.
+
+**Why are there different Off values?** When the channel lists `none` alongside reasoning levels, the plugin keeps `off: "none"`. With `off: null`, the protocol decides how to switch reasoning off. Plain `openai-completions` without a vendor format omits the parameter instead of sending `none`.
 
 **Why did a value change?** By default, a stronger source can replace a value only if it still matches the plugin’s record for the same endpoint and API protocol. Matching DSH’s initial reasoning template alone is not enough. Disable **Upgrade values this plugin wrote** to stop automatic upgrades.
 

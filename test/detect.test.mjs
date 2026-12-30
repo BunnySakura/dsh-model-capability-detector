@@ -159,7 +159,7 @@ test('output image modality does not imply image input', () => {
 
 test('reasoning detection prefers disclosed levels over booleans', () => {
   assert.deepEqual(detectReasoning({ reasoning: { supported_efforts: ['none', 'low', 'high'] } }), {
-    off: null,
+    off: 'none',
     low: 'low',
     high: 'high',
   })
@@ -194,7 +194,7 @@ test('OpenRouter-shaped entries yield every disclosed capability', () => {
     contextWindow: 1000000,
     maxTokens: 128000,
     input: ['text', 'image'],
-    reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+    reasoningEfforts: { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   })
 })
 
@@ -219,6 +219,36 @@ test('vLLM and LiteLLM spellings resolve to the same capabilities', () => {
   assert.deepEqual(litellm.input, ['text'])
 })
 
+test('structured image, thinking and effort disclosures do not infer unsupported levels', () => {
+  const entry = { id: 'new-model', capabilities: {
+    image_input: { supported: true }, thinking: { supported: true },
+    effort: { supported: true, high: { supported: true }, max: { supported: false } },
+  } }
+  assert.deepEqual(capabilitiesOf(entry), { id: entry.id, input: ['text', 'image'], reasoningEfforts: { high: 'high' } })
+  entry.capabilities.effort.supported = false
+  assert.deepEqual(capabilitiesOf(entry).hints, { reasoning: true })
+  entry.capabilities.thinking.supported = false
+  entry.capabilities.image_input.supported = false
+  assert.deepEqual(capabilitiesOf(entry), { id: entry.id, input: ['text'], reasoningEfforts: false })
+  assert.deepEqual(capabilitiesOf({ id: 'm', inputModalities: ['image'], reasoningEfforts: { medium: 'mid' },
+    inputTokenLimit: 1000, outputTokenLimit: 300 }), { id: 'm', input: ['text', 'image'], reasoningEfforts: { medium: 'mid' },
+    inputLimit: 1000, hints: { contextWindow: 1000 }, maxTokens: 300 })
+})
+
+test('listing metadata keeps explicit canonical IDs separate and protects variants and pinned dates', () => {
+  for (const key of ['canonical_model_id', 'canonical_slug']) {
+    const parse = (id, target) => readListing([{ id, [key]: target }])[0]
+    assert.deepEqual(parse('prod', 'vendor/model'), { id: 'prod', canonicalId: 'vendor/model' })
+    assert.equal(parse('model:free', 'vendor/model').canonicalId, undefined)
+    assert.equal(parse('model-2026-01-01', 'vendor/model-20260202').canonicalId, undefined)
+    assert.equal(parse('model-2026-01-01', 'vendor/model-20260101').canonicalId, 'vendor/model-20260101')
+    assert.equal(parse('prod', 'bad\nvalue').canonicalId, undefined)
+  }
+  assert.deepEqual(readListing([{ id: 'prod', name: 'vendor/model' }]), [{ id: 'prod', name: 'vendor/model' }])
+  const conflict = ['model-a', 'model-b', 'model-a'].map((canonical_slug) => ({ id: 'prod', canonical_slug }))
+  assert.deepEqual(readListing(conflict), [{ id: 'prod' }])
+})
+
 test('a sparse listing entry discloses nothing it does not carry', () => {
   const sparse = capabilitiesOf({ id: 'mystery-model' })
   assert.deepEqual(sparse, { id: 'mystery-model' })
@@ -236,13 +266,13 @@ test('listings are read from both published envelope shapes', () => {
   assert.deepEqual(fromArray.map((entry) => entry.id), ['array-a', 'array-b'])
 
   const fromMap = readListing({ models: { alias: { id: 'real-id' }, second: { context_window: 2000 } } })
-  assert.deepEqual(fromMap, [{ id: 'alias' }, { id: 'second', contextWindow: 2000 }])
+  assert.deepEqual(fromMap, [{ id: 'alias', canonicalId: 'real-id' }, { id: 'second', contextWindow: 2000 }])
   assert.deepEqual(capabilitiesOf({ id: 'canonical-id', name: 'Model' }, 'request-alias'), {
     id: 'request-alias',
     name: 'Model',
   })
   assert.deepEqual(readListing({ models: { first: { id: 'canonical' }, second: { id: 'canonical' } } }), [
-    { id: 'first' }, { id: 'second' },
+    { id: 'first', canonicalId: 'canonical' }, { id: 'second', canonicalId: 'canonical' },
   ])
   assert.deepEqual(readListing([{ id: 'direct' }]), [{ id: 'direct' }])
 
